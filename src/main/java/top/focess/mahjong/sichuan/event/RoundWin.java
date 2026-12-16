@@ -1,5 +1,6 @@
 package top.focess.mahjong.sichuan.event;
 
+import top.focess.mahjong.round.event.ResolvedClaim;
 import top.focess.mahjong.sichuan.scoring.WinScore;
 import top.focess.mahjong.tile.Tile;
 

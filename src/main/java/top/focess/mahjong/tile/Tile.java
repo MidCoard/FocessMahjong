@@ -1,9 +1,9 @@
 package top.focess.mahjong.tile;
 
 /**
- * A tile type, shared by the four physical copies in the wall.
+ * The 27 numbered faces in the three suits. Declaration order determines seeded Sichuan deals.
  */
-public enum Tile {
+public enum Tile implements TileFace {
     DOTS_1(Suit.DOTS, 1),
     DOTS_2(Suit.DOTS, 2),
     DOTS_3(Suit.DOTS, 3),

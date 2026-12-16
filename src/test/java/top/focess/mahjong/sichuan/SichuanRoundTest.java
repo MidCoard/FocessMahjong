@@ -1,27 +1,29 @@
 package top.focess.mahjong.sichuan;
 
+import top.focess.mahjong.action.Action;
+import top.focess.mahjong.action.Call;
+import top.focess.mahjong.action.DeclareKong;
+import top.focess.mahjong.action.DeclareMissingSuit;
+import top.focess.mahjong.action.Discard;
+import top.focess.mahjong.action.ExchangeTiles;
+import top.focess.mahjong.hand.Meld;
+import top.focess.mahjong.hand.MeldType;
 import top.focess.mahjong.round.RoundResult;
-import top.focess.mahjong.sichuan.action.Action;
-import top.focess.mahjong.sichuan.action.Call;
-import top.focess.mahjong.sichuan.action.DeclareKong;
-import top.focess.mahjong.sichuan.action.DeclareMissingSuit;
-import top.focess.mahjong.sichuan.action.Discard;
-import top.focess.mahjong.sichuan.action.ExchangeTiles;
-import top.focess.mahjong.sichuan.event.DiscardEvent;
-import top.focess.mahjong.sichuan.event.OfferKind;
-import top.focess.mahjong.sichuan.event.ResolvedClaim;
-import top.focess.mahjong.sichuan.event.TileOffer;
-import top.focess.mahjong.sichuan.hand.HandEvaluator;
-import top.focess.mahjong.sichuan.hand.Meld;
-import top.focess.mahjong.sichuan.hand.MeldType;
+import top.focess.mahjong.round.RoundSeedVersion;
+import top.focess.mahjong.round.event.DiscardEvent;
+import top.focess.mahjong.round.event.OfferKind;
+import top.focess.mahjong.round.event.ResolvedClaim;
+import top.focess.mahjong.round.event.TileOffer;
+import top.focess.mahjong.round.view.PlayerView;
+import top.focess.mahjong.round.view.RoundPhase;
+import top.focess.mahjong.round.view.SeatView;
+import top.focess.mahjong.round.view.TableView;
+import top.focess.mahjong.scoring.PointTransfer;
+import top.focess.mahjong.scoring.StandardPayment;
+import top.focess.mahjong.sichuan.hand.SichuanHandEvaluator;
 import top.focess.mahjong.sichuan.rule.SichuanRules;
-import top.focess.mahjong.sichuan.scoring.PointTransfer;
-import top.focess.mahjong.sichuan.scoring.TransferReason;
-import top.focess.mahjong.sichuan.view.PlayerView;
 import top.focess.mahjong.sichuan.view.RoundEnd;
-import top.focess.mahjong.sichuan.view.RoundPhase;
-import top.focess.mahjong.sichuan.view.RoundView;
-import top.focess.mahjong.sichuan.view.SeatView;
+import top.focess.mahjong.sichuan.view.SichuanDetails;
 import top.focess.mahjong.tile.Suit;
 import top.focess.mahjong.tile.Tile;
 
@@ -45,15 +47,15 @@ class SichuanRoundTest {
 
     @Test
     void exchangesCopiesSimultaneouslyAndRevealsDeclarationsTogether() {
-        final SichuanRound round = SichuanRound.start(42, SichuanRules.SICHUAN, 4, 2);
+        final SichuanRound round = SichuanRules.SICHUAN.start(42, 4, 2);
         final List<List<Tile>> originalHands = new ArrayList<>();
         final List<ExchangeTiles> selections = new ArrayList<>();
         for (int seat = 0; seat < 4; seat++) {
-            final PlayerView decision = round.decision().orElseThrow();
+            final PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
             assertEquals(seat, decision.seat());
             assertEquals(seat == 2 ? 14 : 13, decision.hand().size());
             assertEquals(55, decision.table().wallSize());
-            assertTrue(decision.table().exchangeOffset().isEmpty());
+            assertTrue(decision.table().details().exchangeOffset().isEmpty());
             assertTrue(decision.table().seats().stream().allMatch(view -> view.discards().isEmpty()));
             final ExchangeTiles selection = (ExchangeTiles) decision.legalActions().getLast();
             originalHands.add(decision.hand());
@@ -61,26 +63,26 @@ class SichuanRoundTest {
             round.step(selection);
         }
 
-        final int offset = round.decision().orElseThrow().table().exchangeOffset().orElseThrow();
+        final int offset = round.decision().orElseThrow().table().details().exchangeOffset().orElseThrow();
         final List<Suit> suits = new ArrayList<>();
         for (int seat = 0; seat < 4; seat++) {
-            final PlayerView decision = round.decision().orElseThrow();
+            final PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
             final List<Tile> expectedHand = new ArrayList<>(originalHands.get(seat));
             for (final Tile tile : selections.get(seat).tiles())
                 assertTrue(expectedHand.remove(tile));
             expectedHand.addAll(selections.get(Math.floorMod(seat - offset, 4)).tiles());
             expectedHand.sort(Comparator.naturalOrder());
             assertEquals(expectedHand, decision.hand());
-            assertTrue(decision.table().seats().stream().allMatch(view -> view.missingSuit().isEmpty()));
+            assertTrue(decision.table().details().missingSuits().isEmpty());
             final Suit suit = decision.hand().getFirst().suit();
             suits.add(suit);
             round.step(new DeclareMissingSuit(suit));
         }
 
-        final PlayerView turn = round.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> turn = round.decision().orElseThrow();
         assertEquals(2, turn.seat());
         assertTrue(turn.drawnTile().isEmpty());
-        assertEquals(suits, turn.table().seats().stream().map(seat -> seat.missingSuit().orElseThrow()).toList());
+        assertEquals(suits, turn.table().details().missingSuits());
         assertTrue(turn.legalActions().stream().filter(Discard.class::isInstance).map(Discard.class::cast)
                 .allMatch(discard -> discard.tile().suit() == suits.get(2)));
         final Tile forbidden = turn.hand().stream().filter(tile -> tile.suit() != suits.get(2))
@@ -93,10 +95,10 @@ class SichuanRoundTest {
 
     @Test
     void offersPrivateViewsAndRejectsStaleOrWrongSeatActions() {
-        final SichuanRound round = SichuanRound.start(42);
-        final RoundView opening = round.view();
-        final PlayerView dealer = round.viewFor(0);
-        final PlayerView opponent = round.viewFor(1);
+        final SichuanRound round = SichuanRules.SICHUAN.start(42);
+        final TableView<SichuanDetails> opening = round.view();
+        final PlayerView<Action, SichuanDetails> dealer = round.viewFor(0);
+        final PlayerView<Action, SichuanDetails> opponent = round.viewFor(1);
         assertEquals(RoundPhase.EXCHANGING, opening.phase());
         assertEquals(opening, dealer.table());
         assertEquals(opening, opponent.table());
@@ -112,7 +114,7 @@ class SichuanRoundTest {
         assertEquals(opening, round.view());
 
         round.step(0, opening.revision(), exchange);
-        final PlayerView next = round.viewFor(1);
+        final PlayerView<Action, SichuanDetails> next = round.viewFor(1);
         assertEquals(opening.revision() + 1, next.table().revision());
         assertEquals(opponent.hand(), next.hand());
         assertTrue(round.viewFor(0).legalActions().isEmpty());
@@ -120,39 +122,39 @@ class SichuanRoundTest {
         assertThrows(IllegalStateException.class, () -> round.step(1, opening.revision(), nextExchange));
         assertEquals(next, round.viewFor(1));
         round.step(1, next.table().revision(), nextExchange);
-        assertTrue(opening.exchangeOffset().isEmpty());
+        assertTrue(opening.details().exchangeOffset().isEmpty());
     }
 
     @Test
     void bothProfilesSettleTheSameReplacementDrawUsingTheirOwnRules() {
         final SichuanRound base = SichuanRoundTest.legacyRound(8, SichuanRules.SICHUAN);
         final SichuanRound doubled = SichuanRoundTest.legacyRound(8, SichuanRules.SICHUAN2);
-        final Predicate<PlayerView> selfDraw = decision ->
+        final Predicate<PlayerView<Action, SichuanDetails>> selfDraw = decision ->
                 decision.table().offer().isEmpty() && decision.legalActions().contains(Call.WIN);
-        final PlayerView before = SichuanRoundTest.playUntil(base, 8, selfDraw);
-        final PlayerView doubledBefore = SichuanRoundTest.playUntil(doubled, 8, selfDraw);
+        final PlayerView<Action, SichuanDetails> before = SichuanRoundTest.playUntil(base, 8, selfDraw);
+        final PlayerView<Action, SichuanDetails> doubledBefore = SichuanRoundTest.playUntil(doubled, 8, selfDraw);
         assertEquals(before.seat(), doubledBefore.seat());
         assertEquals(before.hand(), doubledBefore.hand());
         assertEquals(before.table().seats(), doubledBefore.table().seats());
         final int winner = before.seat();
         final SeatView winnerView = before.table().seats().get(winner);
         assertEquals(2, winnerView.score());
-        assertEquals(2, HandEvaluator.evaluate(before.hand(), winnerView.melds(),
-                winnerView.missingSuit().orElseThrow()).orElseThrow().points());
+        assertEquals(2, new SichuanHandEvaluator(before.table().details().missingSuits().get(winner))
+                .evaluate(before.hand(), winnerView.melds()).orElseThrow().points());
 
         base.step(Call.WIN);
         doubled.step(Call.WIN);
-        final PlayerView baseAfter = base.decision().orElseThrow();
-        final PlayerView doubledAfter = doubled.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> baseAfter = base.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> doubledAfter = doubled.decision().orElseThrow();
         // The replacement draw doubles the hand value before either self-draw adjustment.
         assertEquals(17, baseAfter.table().seats().get(winner).score());
         assertEquals(26, doubledAfter.table().seats().get(winner).score());
-        final RoundView table = base.view();
+        final TableView<SichuanDetails> table = base.view();
         final List<PointTransfer> selfDrawPayments = table.transfers().stream()
                 .filter(payment -> payment.revision() == table.revision()).toList();
         assertEquals(3, selfDrawPayments.size());
         assertTrue(selfDrawPayments.stream().allMatch(payment -> payment.recipient() == winner
-                && payment.points() == 5 && payment.reason() == TransferReason.SELF_DRAW_WIN));
+                && payment.points() == 5 && payment.reason() == StandardPayment.SELF_DRAW_WIN));
         assertTrue(baseAfter.table().seats().get(winner).hasWon());
         assertTrue(doubledAfter.table().seats().get(winner).hasWon());
         assertNotEquals(winner, baseAfter.seat());
@@ -161,35 +163,35 @@ class SichuanRoundTest {
     @Test
     void robbingAnAddedKongLeavesThePungAndPreventsKongPayment() {
         final SichuanRound round = SichuanRoundTest.legacyRound(103, SichuanRules.SICHUAN);
-        final PlayerView claim = SichuanRoundTest.playUntil(round, 103, decision ->
+        final PlayerView<Action, SichuanDetails> claim = SichuanRoundTest.playUntil(round, 103, decision ->
                 decision.table().offer().filter(offer -> offer.kind() == OfferKind.ADDED_KONG).isPresent()
                         && decision.legalActions().contains(Call.WIN));
         final TileOffer offer = claim.table().offer().orElseThrow();
         final SeatView claimant = claim.table().seats().get(claim.seat());
         final SeatView source = claim.table().seats().get(offer.source());
-        final int handPoints = HandEvaluator.evaluateClaim(claim.hand(), claimant.melds(),
-                claimant.missingSuit().orElseThrow(), offer.tile()).orElseThrow().points();
+        final int handPoints = new SichuanHandEvaluator(claim.table().details().missingSuits().get(claim.seat()))
+                .evaluateClaim(claim.hand(), claimant.melds(), offer.tile()).orElseThrow().points();
         assertEquals(List.of(Call.WIN, Call.PASS), claim.legalActions());
-        final RoundView publicClaim = round.view();
+        final TableView<SichuanDetails> publicClaim = round.view();
         assertEquals(RoundPhase.REACTING, publicClaim.phase());
         assertTrue(publicClaim.actingSeat().isEmpty());
         assertEquals(claim.legalActions(), round.viewFor(claim.seat()).legalActions());
         assertTrue(round.viewFor(offer.source()).legalActions().isEmpty());
 
         round.step(Call.WIN);
-        final PlayerView after = round.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> after = round.decision().orElseThrow();
         final SeatView sourceAfter = after.table().seats().get(offer.source());
         assertTrue(sourceAfter.melds().contains(new Meld(MeldType.PUNG, offer.tile())));
         assertEquals(source.handSize() - 1, sourceAfter.handSize());
         final int paid = Math.min(16, 2 * handPoints);
         assertEquals(source.score() - paid, sourceAfter.score());
-        final RoundView table = round.view();
+        final TableView<SichuanDetails> table = round.view();
         assertEquals(new PointTransfer(table.revision(), offer.source(), claim.seat(), paid,
-                TransferReason.ROBBING_KONG_WIN), table.transfers().getLast());
+                StandardPayment.ROBBING_KONG_WIN), table.transfers().getLast());
         final ResolvedClaim resolution = table.claims().getLast();
         assertEquals(offer, resolution.offer());
         assertEquals(List.of(claim.seat()), resolution.recipients());
-        assertEquals(resolution, table.wins().getLast().claim().orElseThrow());
+        assertEquals(resolution, table.details().wins().getLast().claim().orElseThrow());
         assertTrue(after.table().seats().get(claim.seat()).hasWon());
         assertEquals(claim.table().wallSize() - 1, after.table().wallSize());
         assertNotEquals(offer.source(), after.seat());
@@ -200,9 +202,9 @@ class SichuanRoundTest {
         final SichuanRound wins = SichuanRoundTest.legacyRound(2288, SichuanRules.SICHUAN);
         final SichuanRound passes = SichuanRoundTest.legacyRound(2288, SichuanRules.SICHUAN);
         final TileOffer offered = new TileOffer(0, Tile.BAMBOO_6, OfferKind.DISCARD);
-        final Predicate<PlayerView> firstClaim = decision -> decision.table().offer().filter(offered::equals).isPresent()
+        final Predicate<PlayerView<Action, SichuanDetails>> firstClaim = decision -> decision.table().offer().filter(offered::equals).isPresent()
                 && decision.legalActions().contains(Call.WIN);
-        final PlayerView before = SichuanRoundTest.playUntil(wins, 2288, firstClaim);
+        final PlayerView<Action, SichuanDetails> before = SichuanRoundTest.playUntil(wins, 2288, firstClaim);
         assertEquals(before, SichuanRoundTest.playUntil(passes, 2288, firstClaim));
         final List<PointTransfer> initialTransfers = wins.view().transfers();
         wins.step(Call.WIN);
@@ -210,7 +212,7 @@ class SichuanRoundTest {
         assertEquals(wins.view(), passes.view());
         assertEquals(initialTransfers, wins.view().transfers());
 
-        final PlayerView secondClaim = wins.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> secondClaim = wins.decision().orElseThrow();
         assertEquals(secondClaim, passes.decision().orElseThrow());
         assertEquals(offered, secondClaim.table().offer().orElseThrow());
         assertTrue(secondClaim.legalActions().contains(Call.WIN));
@@ -218,38 +220,38 @@ class SichuanRoundTest {
         wins.step(Call.WIN);
         passes.step(Call.WIN);
 
-        final PlayerView allWins = wins.decision().orElseThrow();
-        final PlayerView oneWin = passes.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> allWins = wins.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> oneWin = passes.decision().orElseThrow();
         assertTrue(allWins.table().seats().get(before.seat()).hasWon());
         assertTrue(allWins.table().seats().get(secondClaim.seat()).hasWon());
         assertFalse(oneWin.table().seats().get(before.seat()).hasWon());
         assertTrue(allWins.table().seats().get(offered.source()).score() < oneWin.table().seats().get(offered.source()).score());
-        final RoundView settled = wins.view();
+        final TableView<SichuanDetails> settled = wins.view();
         final List<PointTransfer> newPayments = settled.transfers().subList(initialTransfers.size(),
                 settled.transfers().size());
         assertEquals(List.of(before.seat(), secondClaim.seat()), newPayments.stream()
                 .map(PointTransfer::recipient).toList());
         assertTrue(newPayments.stream().allMatch(payment -> payment.revision() == settled.revision()
-                && payment.payer() == offered.source() && payment.reason() == TransferReason.DISCARD_WIN));
+                && payment.payer() == offered.source() && payment.reason() == StandardPayment.DISCARD_WIN));
     }
 
     @Test
     void aLaterWinOverridesAnEarlierMeldClaim() {
         final SichuanRound round = SichuanRoundTest.legacyRound(86, SichuanRules.SICHUAN);
-        final PlayerView meldClaim = SichuanRoundTest.playUntil(round, 86, decision ->
+        final PlayerView<Action, SichuanDetails> meldClaim = SichuanRoundTest.playUntil(round, 86, decision ->
                 decision.seat() == 2
                         && decision.table().offer().filter(offer -> offer.tile() == Tile.CHARACTERS_2).isPresent()
                         && decision.legalActions().contains(Call.PUNG));
         final Call meld = meldClaim.legalActions().contains(Call.KONG) ? Call.KONG : Call.PUNG;
         round.step(meld);
 
-        final PlayerView winClaim = round.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> winClaim = round.decision().orElseThrow();
         assertEquals(meldClaim.table().offer(), winClaim.table().offer());
         assertEquals(3, winClaim.seat());
         assertTrue(winClaim.legalActions().contains(Call.WIN));
         round.step(Call.WIN);
 
-        final PlayerView after = round.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> after = round.decision().orElseThrow();
         assertTrue(after.table().seats().get(3).hasWon());
         assertEquals(meldClaim.table().seats().get(2).melds(), after.table().seats().get(2).melds());
     }
@@ -258,9 +260,9 @@ class SichuanRoundTest {
     void seededDealsUseAllSixtyFourBitsAndKeepTheLegacyFormatExplicit() {
         final long first = 42L;
         final long second = first + (1L << 48);
-        final RoundSetup setup = SichuanRound.start(first).replay().setup();
-        assertEquals(setup, SichuanRound.start(first).replay().setup());
-        assertNotEquals(setup, SichuanRound.start(second).replay().setup());
+        final SichuanSetup setup = SichuanRules.SICHUAN.start(first).replay().setup();
+        assertEquals(setup, SichuanRules.SICHUAN.start(first).replay().setup());
+        assertNotEquals(setup, SichuanRules.SICHUAN.start(second).replay().setup());
         assertEquals(SichuanRoundTest.legacyRound(first, SichuanRules.SICHUAN).replay().setup(),
                 SichuanRoundTest.legacyRound(second, SichuanRules.SICHUAN).replay().setup());
     }
@@ -270,7 +272,7 @@ class SichuanRoundTest {
         final SichuanRound round = SichuanRoundTest.legacyRound(0, SichuanRules.CHENGDU_BLOOD_BATTLE);
         final Random policy = new Random(0);
         while (round.decision().isPresent()) {
-            final PlayerView decision = round.decision().orElseThrow();
+            final PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
             final List<Action> legal = decision.legalActions();
             final Action action = legal.stream()
                     .filter(choice -> choice == Call.WIN || choice == Call.KONG || choice == Call.PUNG
@@ -279,7 +281,7 @@ class SichuanRoundTest {
             round.step(action);
         }
 
-        final RoundView view = round.view();
+        final TableView<SichuanDetails> view = round.view();
         final ResolvedClaim claim = view.claims().stream()
                 .filter(resolution -> resolution.call() == Call.PUNG
                         && resolution.offer().equals(new TileOffer(3, Tile.DOTS_5, OfferKind.DISCARD)))
@@ -300,12 +302,12 @@ class SichuanRoundTest {
         for (int seatCount = 2; seatCount <= 4; seatCount++) {
             for (int seed = 0; seed < 128; seed++) {
                 final SichuanRules rules = SichuanRules.values()[seed % 2];
-                final SichuanRound round = SichuanRound.start(seed, rules, seatCount, seed % seatCount);
-                final SichuanRound replay = SichuanRound.start(seed, rules, seatCount, seed % seatCount);
+                final SichuanRound round = rules.start(seed, seatCount, seed % seatCount);
+                final SichuanRound replay = rules.start(seed, seatCount, seed % seatCount);
                 final Random random = new Random(seed ^ 8743);
                 int steps = 0;
                 while (round.decision().isPresent()) {
-                    final PlayerView decision = round.decision().orElseThrow();
+                    final PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
                     assertEquals(decision, replay.decision().orElseThrow());
                     assertEquals(0, decision.table().seats().stream().mapToInt(SeatView::score).sum());
                     assertFalse(decision.table().seats().get(decision.seat()).hasWon());
@@ -321,13 +323,13 @@ class SichuanRoundTest {
 
                 final RoundResult result = round.result().orElseThrow();
                 assertEquals(result, replay.result().orElseThrow());
-                final RoundView settlement = round.view();
+                final TableView<SichuanDetails> settlement = round.view();
                 assertEquals(settlement, replay.view());
                 assertEquals(RoundPhase.FINISHED, settlement.phase());
                 assertTrue(settlement.actingSeat().isEmpty());
                 assertTrue(settlement.offer().isEmpty());
                 assertEquals(result.scores(), settlement.seats().stream().map(SeatView::score).toList());
-                final RoundEnd end = settlement.end().orElseThrow();
+                final RoundEnd end = settlement.details().end().orElseThrow();
                 observedEndings.add(end);
                 if (end == RoundEnd.ONE_ACTIVE_SEAT)
                     assertEquals(seatCount - 1, result.winners().size());
@@ -355,15 +357,15 @@ class SichuanRoundTest {
     }
 
     private static SichuanRound legacyRound(final long seed, final SichuanRules rules) {
-        return SichuanRound.start(seed, rules, 4, 0, RoundSeedVersion.LEGACY_48_V1);
+        return SichuanSetup.shuffled(seed, rules, 4, 0, RoundSeedVersion.LEGACY_48_V1).start();
     }
 
     /**
      * Reaches a decision in a seeded round using the same deterministic choices as the replay test.
      */
-    private static PlayerView playUntil(final SichuanRound round, final long seed, final Predicate<PlayerView> stop) {
+    private static PlayerView<Action, SichuanDetails> playUntil(final SichuanRound round, final long seed, final Predicate<PlayerView<Action, SichuanDetails>> stop) {
         final Random random = new Random(seed ^ 8743);
-        PlayerView decision = round.decision().orElseThrow();
+        PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
         while (!stop.test(decision)) {
             round.step(SichuanRoundTest.choose(decision, random));
             decision = round.decision().orElseThrow();
@@ -374,7 +376,7 @@ class SichuanRoundTest {
     /**
      * Exercises available calls and picks a deterministic random exchange or discard.
      */
-    private static Action choose(final PlayerView decision, final Random random) {
+    private static Action choose(final PlayerView<Action, SichuanDetails> decision, final Random random) {
         final List<Action> options = decision.legalActions();
         if (options.contains(Call.WIN))
             return Call.WIN;

@@ -1,0 +1,214 @@
+package top.focess.mahjong.guiyang;
+
+import top.focess.mahjong.action.Call;
+import top.focess.mahjong.action.DeclareKong;
+import top.focess.mahjong.action.Discard;
+import top.focess.mahjong.action.PlayAction;
+import top.focess.mahjong.guiyang.scoring.ChickenResult;
+import top.focess.mahjong.guiyang.scoring.GuiyangPattern;
+import top.focess.mahjong.guiyang.scoring.GuiyangWin;
+import top.focess.mahjong.guiyang.view.GuiyangDetails;
+import top.focess.mahjong.round.RoundResult;
+import top.focess.mahjong.round.view.PlayerView;
+import top.focess.mahjong.round.view.TableView;
+import top.focess.mahjong.scoring.PointTransfer;
+import top.focess.mahjong.scoring.StandardPayment;
+import top.focess.mahjong.tile.Tile;
+import top.focess.mahjong.tile.TileSet;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.SplittableRandom;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class GuiyangRoundTest {
+
+    @Test
+    void dealerCanWinWithThreeSuitsAndRevealsGoldenChickenOnlyAtSettlement() {
+        final GuiyangRound round = GuiyangRoundTest.deal("B9", "D1 D2 D3 D4 D5 D6 B1 B2 B3 C1 C2 C3 D8 D8");
+        final PlayerView<PlayAction, GuiyangDetails> opening = round.decision().orElseThrow();
+        assertEquals(55, opening.table().wallSize());
+        assertTrue(opening.table().details().chickens().isEmpty());
+        assertTrue(round.viewFor(1).legalActions().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> round.step(1, 0, Call.WIN));
+        assertThrows(IllegalStateException.class, () -> round.step(0, 1, Call.WIN));
+        assertEquals(opening, round.decision().orElseThrow());
+
+        GuiyangRoundTest.play(round, Call.WIN);
+        final TableView<GuiyangDetails> view = round.view();
+        assertTrue(view.finished());
+        assertTrue(round.decision().isEmpty());
+        assertEquals(54, view.wallSize());
+        final GuiyangWin win = view.details().win().orElseThrow();
+        assertEquals(GuiyangPattern.HEAVENLY, win.pattern());
+        assertEquals(66, win.pointsPerPayer());
+        final ChickenResult chickens = view.details().chickens().orElseThrow();
+        assertEquals(Tile.BAMBOO_1, chickens.chicken().orElseThrow());
+        assertEquals(6, chickens.points().getFirst());
+        assertEquals(List.of(216, -72, -72, -72), round.result().orElseThrow().scores());
+        assertEquals(view, round.replay().restore().view());
+    }
+
+    @Test
+    void plainDiscardWinRequiresABeanButSelfDrawDoesNot() {
+        final GuiyangRound round = GuiyangRoundTest.deal("D5", "D5",
+                "D1 D2 D3 D4 D5 D6 B1 B2 B3 C1 C2 C3 D5");
+        GuiyangRoundTest.play(round, new Discard(Tile.DOTS_5));
+        final PlayerView<PlayAction, GuiyangDetails> first = round.decision().orElseThrow();
+        assertFalse(first.seat() == 1 && first.legalActions().contains(Call.WIN));
+        GuiyangRoundTest.play(round, Call.PASS);
+        while (round.view().offer().isPresent())
+            GuiyangRoundTest.play(round, Call.PASS);
+        final PlayerView<PlayAction, GuiyangDetails> draw = round.decision().orElseThrow();
+        assertEquals(1, draw.seat());
+        assertTrue(draw.legalActions().contains(Call.WIN));
+        GuiyangRoundTest.play(round, Call.WIN);
+        assertEquals(GuiyangPattern.EARTHLY, round.view().details().win().orElseThrow().pattern());
+    }
+
+    @Test
+    void aLaterLargeHandBeatsAPungAndOnlyOneSeatWins() {
+        final GuiyangRound round = GuiyangRoundTest.deal("B9", "C9", "C9 C9",
+                "D1 D1 D1 B3 B3 B3 C4 C4 C4 C6 C6 C6 C9");
+        GuiyangRoundTest.play(round, new Discard(Tile.CHARACTERS_9));
+        assertTrue(round.view().actingSeat().isEmpty());
+        GuiyangRoundTest.play(round, Call.PUNG);
+        assertTrue(round.view().claims().isEmpty());
+        GuiyangRoundTest.play(round, Call.WIN);
+        assertEquals(List.of(2), round.result().orElseThrow().winners());
+        assertEquals(GuiyangPattern.ALL_TRIPLETS, round.view().details().win().orElseThrow().pattern());
+        assertEquals(new PointTransfer(3, 0, 2, 5, StandardPayment.DISCARD_WIN), round.view().transfers().getFirst());
+        assertTrue(round.view().seats().get(1).melds().isEmpty());
+    }
+
+    @Test
+    void concealedKongThenReplacementWinPaysEachComponentOnce() {
+        final GuiyangRound round = GuiyangRoundTest.deal("D5 C9", "D9 D9 D9 D9 B1 B2 B3 C1 C2 C3 B4 B5 B6 D5");
+        GuiyangRoundTest.play(round, new DeclareKong(Tile.DOTS_9));
+        assertEquals(3, round.view().transfers().size());
+        assertEquals(6, round.view().seats().getFirst().score());
+        GuiyangRoundTest.play(round, Call.WIN);
+        final GuiyangWin win = round.view().details().win().orElseThrow();
+        assertEquals(GuiyangPattern.PLAIN, win.pattern());
+        assertEquals(1, win.beans());
+        assertTrue(win.replacement());
+        assertEquals(6, win.pointsPerPayer());
+        assertEquals(round.result(), round.replay().restore().result());
+    }
+
+    @Test
+    void aBeanUnlocksAPlainDiscardWin() {
+        final GuiyangRound round = GuiyangRoundTest.deal("C9 B9 C8", "D9 D9 D9 D9 B1 B2 B3 C1 C2 C3 B4 B5 B6 D5", "D5");
+        GuiyangRoundTest.play(round, new DeclareKong(Tile.DOTS_9));
+        GuiyangRoundTest.play(round, new Discard(Tile.CHARACTERS_9));
+        GuiyangRoundTest.passRemaining(round);
+        GuiyangRoundTest.play(round, new Discard(Tile.DOTS_5));
+        while (round.decision().orElseThrow().seat() != 0)
+            GuiyangRoundTest.play(round, Call.PASS);
+        GuiyangRoundTest.play(round, Call.WIN);
+        final GuiyangWin win = round.view().details().win().orElseThrow();
+        assertEquals(GuiyangPattern.PLAIN, win.pattern());
+        assertEquals(2, win.pointsPerPayer());
+        assertEquals(1, win.claim().orElseThrow().offer().source());
+    }
+
+    @Test
+    void robbedKongRetainsThePungWithoutPayingForAnUpgrade() {
+        final GuiyangRound round = GuiyangRoundTest.deal("B7 B8 B6 C9 D6", "C9", "C9 C9 B9",
+                "C1 C2 C3 C1 C2 C3 C4 C5 C6 C7 C8 C5 C5");
+        GuiyangRoundTest.play(round, new Discard(Tile.CHARACTERS_9));
+        GuiyangRoundTest.play(round, Call.PUNG);
+        GuiyangRoundTest.passRemaining(round);
+        GuiyangRoundTest.play(round, new Discard(Tile.BAMBOO_9));
+        GuiyangRoundTest.passRemaining(round);
+        for (final Tile tile : List.of(Tile.BAMBOO_7, Tile.BAMBOO_8, Tile.BAMBOO_6)) {
+            GuiyangRoundTest.play(round, new Discard(tile));
+            GuiyangRoundTest.passRemaining(round);
+        }
+        GuiyangRoundTest.play(round, new DeclareKong(Tile.CHARACTERS_9));
+        assertEquals(List.of(Call.WIN, Call.PASS), round.decision().orElseThrow().legalActions());
+        GuiyangRoundTest.play(round, Call.WIN);
+        assertEquals(StandardPayment.ROBBING_KONG_WIN, round.view().transfers().getFirst().reason());
+        assertEquals(3, round.view().seats().get(1).melds().getFirst().type().size());
+        assertEquals(10, round.viewFor(1).hand().size());
+        assertEquals(List.of(2), round.result().orElseThrow().winners());
+    }
+
+    private static void passRemaining(final GuiyangRound round) {
+        while (round.view().offer().isPresent())
+            GuiyangRoundTest.play(round, Call.PASS);
+    }
+
+    @Test
+    void seededRoundsReplayAndBalanceAcrossDealers() {
+        assertThrows(IllegalArgumentException.class, () -> GuiyangRules.GUIYANG_ZHUOJI.start(0, 3, 0));
+        int wins = 0;
+        for (int seed = 0; seed < 64; seed++) {
+            final GuiyangRound round = GuiyangRules.GUIYANG_ZHUOJI.start(seed, 4, seed % 4);
+            final SplittableRandom random = new SplittableRandom(seed);
+            while (round.decision().isPresent()) {
+                final PlayerView<PlayAction, GuiyangDetails> decision = round.decision().orElseThrow();
+                assertTrue(decision.revision() < 300);
+                final List<PlayAction> choices = decision.legalActions();
+                final PlayAction selected = choices.stream().filter(action -> !(action instanceof Discard))
+                        .findFirst().orElseGet(() -> choices.get(random.nextInt(choices.size())));
+                round.step(decision.seat(), decision.revision(), selected);
+            }
+            final RoundResult result = round.result().orElseThrow();
+            assertTrue(result.winners().size() <= 1);
+            wins += result.winners().size();
+            assertEquals(0, result.scores().stream().mapToInt(Integer::intValue).sum());
+            assertEquals(round.view(), round.replay().restore().view());
+            if (result.winners().isEmpty()) {
+                assertTrue(round.view().details().chickens().isEmpty());
+                assertEquals(0, round.view().wallSize());
+            }
+        }
+        assertTrue(wins > 0 && wins < 64);
+    }
+
+    private static void play(final GuiyangRound round, final PlayAction action) {
+        final PlayerView<PlayAction, GuiyangDetails> decision = round.decision().orElseThrow();
+        assertTrue(decision.legalActions().contains(action), () -> action + " absent for " + decision);
+        round.step(decision.seat(), decision.revision(), action);
+    }
+
+    /** Reserves the supplied tiles before filling the rest of each hand from a seeded wall. */
+    private static GuiyangRound deal(final String draws, final String... hands) {
+        final List<Tile> remaining = TileSet.SUITED.shuffled(new SplittableRandom(74));
+        final List<Tile> next = GuiyangRoundTest.reserve(remaining, draws);
+        final List<List<Tile>> players = new ArrayList<>();
+        for (int seat = 0; seat < 4; seat++)
+            players.add(seat < hands.length ? GuiyangRoundTest.reserve(remaining, hands[seat]) : new ArrayList<>());
+        final List<Tile> order = new ArrayList<>();
+        for (int i = 0; i < 53; i++) {
+            final List<Tile> player = players.get(i % 4);
+            order.add(player.isEmpty() ? remaining.removeLast() : player.removeFirst());
+        }
+        order.addAll(next);
+        order.addAll(remaining);
+        return new GuiyangRound(new GuiyangSetup(0, order));
+    }
+
+    private static List<Tile> reserve(final List<Tile> remaining, final String names) {
+        final List<Tile> selected = new ArrayList<>();
+        for (final String name : names.split(" ")) {
+            final String suit = switch (name.charAt(0)) {
+                case 'D' -> "DOTS";
+                case 'C' -> "CHARACTERS";
+                case 'B' -> "BAMBOO";
+                default -> throw new IllegalArgumentException(name);
+            };
+            final Tile tile = Tile.valueOf(suit + "_" + name.charAt(1));
+            assertTrue(remaining.remove(tile), "Excess tile " + tile);
+            selected.add(tile);
+        }
+        return selected;
+    }
+}

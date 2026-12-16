@@ -1,8 +1,8 @@
 package top.focess.mahjong.sichuan.rule;
 
-import top.focess.mahjong.round.MahjongRules;
-import top.focess.mahjong.sichuan.RoundSeedVersion;
+import top.focess.mahjong.round.SuitedRules;
 import top.focess.mahjong.sichuan.SichuanRound;
+import top.focess.mahjong.sichuan.SichuanSetup;
 import top.focess.mahjong.sichuan.hand.HandScore;
 import top.focess.mahjong.sichuan.scoring.WinBonus;
 import top.focess.mahjong.sichuan.scoring.WinScore;
@@ -15,7 +15,7 @@ import java.util.Set;
 /**
  * Sichuan profiles share the same round sequence. Each overrides the policies it changes.
  */
-public enum SichuanRules implements MahjongRules<SichuanRound> {
+public enum SichuanRules implements SuitedRules<SichuanRound> {
     SICHUAN,
     SICHUAN2 {
         @Override
@@ -52,21 +52,12 @@ public enum SichuanRules implements MahjongRules<SichuanRound> {
     };
 
     @Override
-    public int defaultPlayerCount() {
-        return 4;
-    }
-
-    /** The deal format used by this profile's seeded factory. */
-    public RoundSeedVersion seedVersion() {
-        return RoundSeedVersion.FULL_64_V2;
-    }
-
-    @Override
-    public SichuanRound start(final long seed, final int playerCount, final int dealer) {
-        return SichuanRound.start(seed, this, playerCount, dealer, this.seedVersion());
+    public SichuanSetup setup(final long seed, final int playerCount, final int dealer) {
+        return SichuanSetup.shuffled(seed, this, playerCount, dealer, this.seedVersion());
     }
 
     /** Checks the number of seats supported by this profile. */
+    @Override
     public void validateTable(final int playerCount) {
         if (playerCount < 2 || playerCount > 4)
             throw new IllegalArgumentException("A Sichuan round needs two to four seats");

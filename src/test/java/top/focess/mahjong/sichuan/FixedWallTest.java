@@ -1,28 +1,32 @@
 package top.focess.mahjong.sichuan;
 
-import top.focess.mahjong.sichuan.action.Action;
-import top.focess.mahjong.sichuan.action.Call;
-import top.focess.mahjong.sichuan.action.DeclareKong;
-import top.focess.mahjong.sichuan.action.DeclareMissingSuit;
-import top.focess.mahjong.sichuan.action.Discard;
-import top.focess.mahjong.sichuan.action.ExchangeTiles;
-import top.focess.mahjong.sichuan.event.OfferKind;
-import top.focess.mahjong.sichuan.event.ResolvedClaim;
+import top.focess.mahjong.action.Action;
+import top.focess.mahjong.action.Call;
+import top.focess.mahjong.action.DeclareKong;
+import top.focess.mahjong.action.DeclareMissingSuit;
+import top.focess.mahjong.action.Discard;
+import top.focess.mahjong.action.ExchangeTiles;
+import top.focess.mahjong.round.RoundAction;
+import top.focess.mahjong.round.RoundReplay;
+import top.focess.mahjong.round.event.OfferKind;
+import top.focess.mahjong.round.event.ResolvedClaim;
+import top.focess.mahjong.round.event.TileOffer;
+import top.focess.mahjong.round.view.PlayerView;
+import top.focess.mahjong.round.view.SeatView;
+import top.focess.mahjong.round.view.TableView;
+import top.focess.mahjong.scoring.PointTransfer;
+import top.focess.mahjong.scoring.StandardPayment;
 import top.focess.mahjong.sichuan.event.RoundWin;
-import top.focess.mahjong.sichuan.event.TileOffer;
-import top.focess.mahjong.sichuan.hand.HandEvaluator;
 import top.focess.mahjong.sichuan.hand.HandScore;
+import top.focess.mahjong.sichuan.hand.SichuanHandEvaluator;
 import top.focess.mahjong.sichuan.hand.WinningShape;
 import top.focess.mahjong.sichuan.rule.SichuanRules;
-import top.focess.mahjong.sichuan.scoring.PointTransfer;
-import top.focess.mahjong.sichuan.scoring.TransferReason;
+import top.focess.mahjong.sichuan.scoring.SichuanPayment;
 import top.focess.mahjong.sichuan.scoring.WallCheck;
 import top.focess.mahjong.sichuan.scoring.WallStatus;
 import top.focess.mahjong.sichuan.scoring.WinBonus;
-import top.focess.mahjong.sichuan.view.PlayerView;
 import top.focess.mahjong.sichuan.view.RoundEnd;
-import top.focess.mahjong.sichuan.view.RoundView;
-import top.focess.mahjong.sichuan.view.SeatView;
+import top.focess.mahjong.sichuan.view.SichuanDetails;
 import top.focess.mahjong.tile.Suit;
 import top.focess.mahjong.tile.Tile;
 
@@ -82,15 +86,15 @@ class FixedWallTest {
 
     @Test
     void olderDiscardAfterLastDrawDoesNotDoubleTheHand() {
-        final SichuanRound round = SichuanRound.start(FixedWallTest.setup(SichuanRules.SICHUAN, 3,
-                FixedWallTest.FINAL_DRAW));
+        final SichuanRound round = FixedWallTest.setup(SichuanRules.SICHUAN, 3,
+                FixedWallTest.FINAL_DRAW).start();
         FixedWallTest.playUntil(round, 21, false,
                 decision -> decision.table().wallSize() == 0 && decision.drawnTile().isPresent());
         assertEquals(Tile.CHARACTERS_2, round.decision().orElseThrow().drawnTile().orElseThrow());
 
         round.step(new Discard(Tile.DOTS_5));
         round.step(Call.WIN);
-        final RoundWin win = round.view().wins().getLast();
+        final RoundWin win = round.view().details().wins().getLast();
         assertEquals(new TileOffer(2, Tile.DOTS_5, OfferKind.DISCARD), win.claim().orElseThrow().offer());
         assertEquals(3, win.seat());
         assertEquals(new HandScore(WinningShape.STANDARD, false, 1), win.score().hand());
@@ -100,34 +104,34 @@ class FixedWallTest {
 
     @Test
     void chengduRequiresAnAvailableWinInTheLastFourDraws() {
-        final SichuanRound round = SichuanRound.start(FixedWallTest.setup(SichuanRules.CHENGDU_BLOOD_BATTLE, 1,
-                FixedWallTest.MANDATORY_WIN));
+        final SichuanRound round = FixedWallTest.setup(SichuanRules.CHENGDU_BLOOD_BATTLE, 1,
+                FixedWallTest.MANDATORY_WIN).start();
         FixedWallTest.playUntil(round, 8, true, decision -> decision.table().wallSize() < 4
                 && decision.legalActions().contains(Call.WIN));
-        final PlayerView decision = round.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
 
         assertEquals(new TileOffer(3, Tile.BAMBOO_2, OfferKind.DISCARD), decision.table().offer().orElseThrow());
         assertEquals(List.of(Call.WIN), decision.legalActions());
         assertThrows(IllegalArgumentException.class, () -> round.step(Call.PASS));
         assertEquals(decision, round.decision().orElseThrow());
         round.step(Call.WIN);
-        assertEquals(2, round.view().wins().getLast().seat());
+        assertEquals(2, round.view().details().wins().getLast().seat());
     }
 
     @Test
     void kongDiscardRetainsItsWinBonusAndPassesOnlyThatTurnsKongIncome() {
-        final SichuanRound round = SichuanRound.start(FixedWallTest.setup(SichuanRules.CHENGDU_BLOOD_BATTLE, 1,
-                FixedWallTest.KONG_DISCARD));
+        final SichuanRound round = FixedWallTest.setup(SichuanRules.CHENGDU_BLOOD_BATTLE, 1,
+                FixedWallTest.KONG_DISCARD).start();
         FixedWallTest.playUntil(round, 117, true, decision -> round.view().revision() == 63);
 
         round.step(Call.WIN);
-        final RoundView settled = round.view();
-        final RoundWin win = settled.wins().getLast();
+        final TableView<SichuanDetails> settled = round.view();
+        final RoundWin win = settled.details().wins().getLast();
         assertEquals(Set.of(WinBonus.KONG_DISCARD), win.score().bonuses());
         assertEquals(16, win.score().pointsPerPayer());
         assertEquals(List.of(
-                new PointTransfer(64, 2, 1, 16, TransferReason.DISCARD_WIN),
-                new PointTransfer(64, 2, 1, 3, TransferReason.KONG_DISCARD_TRANSFER)),
+                new PointTransfer(64, 2, 1, 16, StandardPayment.DISCARD_WIN),
+                new PointTransfer(64, 2, 1, 3, SichuanPayment.KONG_DISCARD_TRANSFER)),
                 settled.transfers().stream().filter(payment -> payment.revision() == 64).toList());
     }
 
@@ -148,22 +152,22 @@ class FixedWallTest {
         final long offerRevision = round.view().revision();
         assertEquals(1, round.decision().orElseThrow().seat());
         round.step(Call.WIN);
-        assertTrue(round.view().wins().isEmpty());
+        assertTrue(round.view().details().wins().isEmpty());
         assertEquals(2, round.decision().orElseThrow().seat());
         round.step(Call.WIN);
 
-        final RoundView table = round.view();
+        final TableView<SichuanDetails> table = round.view();
         final long settlement = table.revision();
         final ResolvedClaim sharedClaim = new ResolvedClaim(offerRevision, settlement,
                 new TileOffer(0, Tile.DOTS_9, OfferKind.DISCARD), Call.WIN, List.of(1, 2));
         assertEquals(List.of(sharedClaim), table.claims());
         assertEquals(List.of(sharedClaim, sharedClaim),
-                table.wins().stream().map(win -> win.claim().orElseThrow()).toList());
+                table.details().wins().stream().map(win -> win.claim().orElseThrow()).toList());
         assertEquals(List.of(
-                new PointTransfer(settlement, 0, 1, 2, TransferReason.DISCARD_WIN),
-                new PointTransfer(settlement, 0, 2, 2, TransferReason.DISCARD_WIN),
-                new PointTransfer(settlement, 0, 1, 6, TransferReason.KONG_DISCARD_TRANSFER),
-                new PointTransfer(settlement, 0, 2, 6, TransferReason.KONG_DISCARD_TRANSFER)),
+                new PointTransfer(settlement, 0, 1, 2, StandardPayment.DISCARD_WIN),
+                new PointTransfer(settlement, 0, 2, 2, StandardPayment.DISCARD_WIN),
+                new PointTransfer(settlement, 0, 1, 6, SichuanPayment.KONG_DISCARD_TRANSFER),
+                new PointTransfer(settlement, 0, 2, 6, SichuanPayment.KONG_DISCARD_TRANSFER)),
                 table.transfers().stream().filter(payment -> payment.revision() == settlement).toList());
         assertEquals(List.of(-4, 4, 4, -4), table.seats().stream().map(SeatView::score).toList());
     }
@@ -191,7 +195,7 @@ class FixedWallTest {
                 Tile.CHARACTERS_7, Tile.DOTS_9))
             round.step(new Discard(discard));
 
-        final PlayerView finalOffer = round.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> finalOffer = round.decision().orElseThrow();
         assertEquals(3, finalOffer.seat());
         assertEquals(new TileOffer(2, Tile.DOTS_9, OfferKind.DISCARD), finalOffer.table().offer().orElseThrow());
         assertTrue(finalOffer.legalActions().contains(Call.WIN));
@@ -216,7 +220,7 @@ class FixedWallTest {
         final ResolvedClaim pung = chengdu.view().claims().getFirst();
         assertEquals(new TileOffer(0, Tile.DOTS_1, OfferKind.DISCARD), pung.offer());
         assertEquals(List.of(1), pung.recipients());
-        final PlayerView decision = chengdu.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> decision = chengdu.decision().orElseThrow();
         assertEquals(1, decision.seat());
         assertEquals(Tile.DOTS_9, decision.drawnTile().orElseThrow());
         assertTrue(decision.hand().contains(Tile.DOTS_1));
@@ -228,47 +232,47 @@ class FixedWallTest {
 
     @Test
     void chengduExhaustionChecksReadyHandsAndThreeSuitsThenRefundsUnusedKongs() {
-        final SichuanRound round = SichuanRound.start(FixedWallTest.setup(SichuanRules.CHENGDU_BLOOD_BATTLE, 1,
-                FixedWallTest.WALL_SETTLEMENT));
+        final SichuanRound round = FixedWallTest.setup(SichuanRules.CHENGDU_BLOOD_BATTLE, 1,
+                FixedWallTest.WALL_SETTLEMENT).start();
         FixedWallTest.playUntil(round, 470, true, decision -> false);
 
-        final RoundView table = round.view();
-        assertEquals(RoundEnd.WALL_EXHAUSTED, table.end().orElseThrow());
+        final TableView<SichuanDetails> table = round.view();
+        assertEquals(RoundEnd.WALL_EXHAUSTED, table.details().end().orElseThrow());
         assertEquals(List.of(
                 new WallCheck(0, WallStatus.NOT_READY, 0), new WallCheck(1, WallStatus.NOT_READY, 0),
                 new WallCheck(2, WallStatus.READY, 1), new WallCheck(3, WallStatus.THREE_SUITS, 0)),
-                table.wallChecks());
+                table.details().wallChecks());
         assertEquals(List.of(
-                new PointTransfer(80, 0, 2, 1, TransferReason.READY_HAND),
-                new PointTransfer(80, 1, 2, 1, TransferReason.READY_HAND),
-                new PointTransfer(80, 3, 0, 16, TransferReason.FLOWER_PIG),
-                new PointTransfer(80, 3, 1, 16, TransferReason.FLOWER_PIG),
-                new PointTransfer(80, 3, 2, 16, TransferReason.FLOWER_PIG),
-                new PointTransfer(80, 0, 1, 2, TransferReason.KONG_REFUND),
-                new PointTransfer(80, 0, 2, 2, TransferReason.KONG_REFUND),
-                new PointTransfer(80, 0, 3, 2, TransferReason.KONG_REFUND)),
+                new PointTransfer(80, 0, 2, 1, SichuanPayment.READY_HAND),
+                new PointTransfer(80, 1, 2, 1, SichuanPayment.READY_HAND),
+                new PointTransfer(80, 3, 0, 16, SichuanPayment.FLOWER_PIG),
+                new PointTransfer(80, 3, 1, 16, SichuanPayment.FLOWER_PIG),
+                new PointTransfer(80, 3, 2, 16, SichuanPayment.FLOWER_PIG),
+                new PointTransfer(80, 0, 1, 2, SichuanPayment.KONG_REFUND),
+                new PointTransfer(80, 0, 2, 2, SichuanPayment.KONG_REFUND),
+                new PointTransfer(80, 0, 3, 2, SichuanPayment.KONG_REFUND)),
                 table.transfers().stream().filter(payment -> payment.revision() == 80).toList());
         assertEquals(List.of(15, 15, 18, -48), round.result().orElseThrow().scores());
     }
 
     @Test
     void replayRestoresTheExplicitWallAndRejectsAnInvalidActionOrTileCount() {
-        final RoundSetup setup = FixedWallTest.setup(SichuanRules.SICHUAN, 3, FixedWallTest.FINAL_DRAW);
-        final SichuanRound round = SichuanRound.start(setup);
+        final SichuanSetup setup = FixedWallTest.setup(SichuanRules.SICHUAN, 3, FixedWallTest.FINAL_DRAW);
+        final SichuanRound round = setup.start();
         final Action firstAction = round.decision().orElseThrow().legalActions().getFirst();
         round.step(firstAction);
-        final RoundReplay replay = round.replay();
+        final RoundReplay<Action, SichuanRound, SichuanSetup> replay = round.replay();
         assertEquals(setup, replay.setup());
-        assertEquals(List.of(new RoundAction(0, firstAction)), replay.actions());
+        assertEquals(List.of(new RoundAction<>(0, firstAction)), replay.actions());
         assertThrows(UnsupportedOperationException.class, () -> replay.actions().clear());
         assertEquals(round.view(), replay.restore().view());
         assertEquals(round.decision(), replay.restore().decision());
         assertThrows(IllegalArgumentException.class,
-                () -> new RoundReplay(setup, List.of(new RoundAction(1, firstAction))).restore());
+                () -> new RoundReplay<Action, SichuanRound, SichuanSetup>(setup, List.of(new RoundAction<>(1, firstAction))).restore());
         assertThrows(IllegalArgumentException.class,
-                () -> new RoundSetup(SichuanRules.SICHUAN, 4, 0, 3, setup.drawOrder().subList(1, 108)));
+                () -> new SichuanSetup(SichuanRules.SICHUAN, 4, 0, 3, setup.drawOrder().subList(1, 108)));
         assertThrows(IllegalArgumentException.class,
-                () -> new RoundSetup(SichuanRules.CHENGDU_BLOOD_BATTLE, 3, 0, 1, setup.drawOrder()));
+                () -> new SichuanSetup(SichuanRules.CHENGDU_BLOOD_BATTLE, 3, 0, 1, setup.drawOrder()));
 
         FixedWallTest.playUntil(round, 51, false, decision -> false);
         final SichuanRound restored = round.replay().restore();
@@ -281,9 +285,9 @@ class FixedWallTest {
         final List<Tile> hand = List.of(Tile.DOTS_1, Tile.DOTS_2, Tile.DOTS_3, Tile.DOTS_4, Tile.DOTS_5,
                 Tile.DOTS_6, Tile.BAMBOO_6, Tile.BAMBOO_7, Tile.BAMBOO_8, Tile.BAMBOO_9, Tile.BAMBOO_9,
                 Tile.BAMBOO_9, Tile.DOTS_9);
-        final Map<Tile, HandScore> waits = HandEvaluator.waits(hand, List.of(), Suit.CHARACTERS);
+        final Map<Tile, HandScore> waits = new SichuanHandEvaluator(Suit.CHARACTERS).waits(hand, List.of());
         assertEquals(Map.of(Tile.DOTS_9, new HandScore(WinningShape.STANDARD, false, 0)), waits);
-        assertFalse(HandEvaluator.waits(hand, List.of(), Suit.DOTS).containsKey(Tile.DOTS_9));
+        assertFalse(new SichuanHandEvaluator(Suit.DOTS).waits(hand, List.of()).containsKey(Tile.DOTS_9));
         assertThrows(UnsupportedOperationException.class, waits::clear);
     }
 
@@ -308,14 +312,11 @@ class FixedWallTest {
         drawOrder.add(opening.getFirst().getLast());
         drawOrder.addAll(FixedWallTest.tiles(draws));
 
-        final List<Tile> remaining = new ArrayList<>();
-        for (final Tile tile : Tile.values())
-            for (int copy = 0; copy < 4; copy++)
-                remaining.add(tile);
+        final List<Tile> remaining = new ArrayList<>(rules.tileSet().tiles());
         for (final Tile tile : drawOrder)
             assertTrue(remaining.remove(tile), "Too many copies of " + tile);
         drawOrder.addAll(remaining);
-        final SichuanRound round = SichuanRound.start(new RoundSetup(rules, hands.size(), 0, 1, drawOrder));
+        final SichuanRound round = new SichuanSetup(rules, hands.size(), 0, 1, drawOrder).start();
         for (int seat = 0; seat < hands.size(); seat++)
             round.step(new ExchangeTiles(received.get((seat + 1) % hands.size())));
         for (final Suit suit : suits)
@@ -323,8 +324,8 @@ class FixedWallTest {
         return round;
     }
 
-    private static RoundSetup setup(final SichuanRules rules, final int offset, final String order) {
-        return new RoundSetup(rules, 4, 0, offset, FixedWallTest.tiles(order));
+    private static SichuanSetup setup(final SichuanRules rules, final int offset, final String order) {
+        return new SichuanSetup(rules, 4, 0, offset, FixedWallTest.tiles(order));
     }
 
     private static List<Tile> tiles(final String ranks) {
@@ -345,17 +346,17 @@ class FixedWallTest {
      * Plays filler decisions reproducibly before the explicit rule assertions in each fixture.
      */
     private static void playUntil(final SichuanRound round, final long actionSeed, final boolean varySuit,
-                                  final Predicate<PlayerView> stop) {
+                                  final Predicate<PlayerView<Action, SichuanDetails>> stop) {
         final Random random = new Random(actionSeed ^ 8743);
         while (round.decision().isPresent()) {
-            final PlayerView decision = round.decision().orElseThrow();
+            final PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
             if (stop.test(decision))
                 return;
             round.step(FixedWallTest.choose(decision, random, varySuit));
         }
     }
 
-    private static Action choose(final PlayerView decision, final Random random, final boolean varySuit) {
+    private static Action choose(final PlayerView<Action, SichuanDetails> decision, final Random random, final boolean varySuit) {
         final List<Action> choices = decision.legalActions();
         if (choices.contains(Call.WIN))
             return Call.WIN;
