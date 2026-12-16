@@ -88,6 +88,8 @@ To add a family, implement `score(HandAnalysis hand)`. The evaluator checks hand
 
 Both `SichuanRound` and `GuiyangRound` extend [SuitedRound](src/main/java/top/focess/mahjong/round/SuitedRound.java). This engine supports play with numbered tiles, chows, pungs and kongs. It deals the hands, checks the actor and revision, and logs each accepted action once. It also controls what a seat can see. During a reaction the engine keeps the preceding draw available for scoring and hides it from responders.
 
+During play, `round.view()` hides concealed kong faces and `round.viewFor(seat).table()` reveals just that player's own concealed kongs. Keep the player's table private. Use `SeatView.meldSlots()` to render declared sets in order. An empty slot represents a concealed kong with its face hidden. `SeatView.melds()` lists only visible sets. When the round ends, all views reveal every declared set.
+
 On a discard, `ClaimWindow` polls eligible players clockwise. A win takes priority over a kong or pung. An added kong stays pending until all eligible players have declined to rob it. A completed kong moves the tiles, triggers the family's payment calculation and draws one replacement. A pung gives the claimant a discard without a draw.
 
 | Decision | Sichuan | Guiyang |

@@ -8,6 +8,7 @@ import top.focess.mahjong.action.DeclareMissingSuit;
 import top.focess.mahjong.action.Discard;
 import top.focess.mahjong.action.ExchangeTiles;
 import top.focess.mahjong.hand.HandEvaluator;
+import top.focess.mahjong.hand.Meld;
 import top.focess.mahjong.hand.MeldType;
 import top.focess.mahjong.hand.PlayerHand;
 import top.focess.mahjong.round.event.OfferKind;
@@ -73,13 +74,21 @@ public abstract class SuitedRound<F, S> implements MahjongRound<Action, PlayerVi
         this.actor = this.exchange != null || this.declarations != null ? 0 : this.dealer;
     }
 
-    /** Public state never identifies a responder before the offer is resolved. */
+    /** Spectators see no concealed kong faces during play and no responder before an offer resolves. */
     public final TableView<F> view() {
+        return this.tableView(null);
+    }
+
+    private TableView<F> tableView(final @Nullable PlayerHand viewer) {
         final RoundSettlement payments = this.settlement();
         final List<SeatView> seats = new ArrayList<>(this.hands.size());
         for (int seat = 0; seat < this.hands.size(); seat++) {
             final PlayerHand hand = this.hands.get(seat);
-            seats.add(new SeatView(hand.handSize(), hand.discards(), hand.melds(),
+            final boolean reveal = hand == viewer || this.result.isPresent();
+            final List<Optional<Meld>> slots = new ArrayList<>(4);
+            for (final Meld meld : hand.melds())
+                slots.add(reveal || meld.type() != MeldType.CONCEALED_KONG ? Optional.of(meld) : Optional.empty());
+            seats.add(new SeatView(hand.handSize(), hand.discards(), slots,
                     payments.score(seat), !payments.isActive(seat)));
         }
         final OptionalInt visible = this.pending == null && this.result.isEmpty()
@@ -107,11 +116,12 @@ public abstract class SuitedRound<F, S> implements MahjongRound<Action, PlayerVi
         return this.result.isPresent() ? Optional.empty() : Optional.of(this.viewFor(this.actor));
     }
 
-    /** Only the acting player sees choices and a private draw. An offer hides the preceding draw. */
+    /** Each player sees their own concealed kongs. Only the acting player sees choices and a private draw. */
     public final PlayerView<Action, F> viewFor(final int seat) {
+        final PlayerHand hand = this.hands.get(seat);
         final boolean acting = this.result.isEmpty() && seat == this.actor;
         final Optional<Tile> draw = acting && this.pending == null ? Optional.ofNullable(this.drawn) : Optional.empty();
-        return new PlayerView<>(seat, this.view(), this.hands.get(seat).sortedHand(), draw,
+        return new PlayerView<>(seat, this.tableView(hand), hand.sortedHand(), draw,
                 acting ? this.legalActions() : List.of());
     }
 

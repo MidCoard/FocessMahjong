@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 
-/** Public table snapshot. Only the family-specific details vary between suited games. */
+/** Table snapshot for a spectator or one player. Only the player sees their own concealed kong faces during play. */
 public record TableView<F>(long revision, int dealer, RoundPhase phase, OptionalInt actingSeat, int wallSize,
                            OptionalInt exchangeOffset, List<Suit> missingSuits,
                            Optional<TileOffer> offer, List<SeatView> seats, List<PointTransfer> transfers,

@@ -14,6 +14,7 @@ import top.focess.mahjong.hand.Meld;
 import top.focess.mahjong.hand.MeldType;
 import top.focess.mahjong.round.RoundResult;
 import top.focess.mahjong.round.view.PlayerView;
+import top.focess.mahjong.round.view.SeatView;
 import top.focess.mahjong.round.view.TableView;
 import top.focess.mahjong.scoring.PointTransfer;
 import top.focess.mahjong.scoring.StandardPayment;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SplittableRandom;
 
@@ -105,6 +107,38 @@ class GuiyangRoundTest {
         assertTrue(win.replacement());
         assertEquals(6, win.pointsPerPayer());
         assertEquals(round.result(), round.replay().restore().result());
+    }
+
+    @Test
+    void concealedKongKeepsItsSlotWithoutRevealingItsFaceUntilSettlement() {
+        final GuiyangRound round = GuiyangRoundTest.deal("C9 B9 C1", "D9 D9 D9 D9 B9 B9 B9 D1 D2 D3 B1 B2 B3 C1");
+        final Meld hidden = new Meld(MeldType.CONCEALED_KONG, Tile.DOTS_9);
+        final Meld exposed = new Meld(MeldType.DISCARD_KONG, Tile.BAMBOO_9);
+        round.step(new DeclareKong(ActionType.CONCEALED_KONG, hidden.tile()));
+        round.step(new Discard(Tile.CHARACTERS_9));
+        GuiyangRoundTest.passRemaining(round);
+        assertEquals(List.of(hidden), round.viewFor(0).table().seats().getFirst().melds());
+        assertTrue(round.decision().orElseThrow().table().seats().getFirst().melds().isEmpty());
+
+        round.step(new Discard(exposed.tile()));
+        while (round.decision().orElseThrow().seat() != 0)
+            round.step(Call.PASS);
+        round.step(Call.KONG);
+        final SeatView spectator = round.view().seats().getFirst();
+        assertEquals(List.of(Optional.empty(), Optional.of(exposed)), spectator.meldSlots());
+        assertEquals(List.of(exposed), spectator.melds());
+        for (int seat = 1; seat < 4; seat++)
+            assertEquals(spectator, round.viewFor(seat).table().seats().getFirst());
+        final SeatView owner = round.decision().orElseThrow().table().seats().getFirst();
+        assertEquals(List.of(hidden, exposed), owner.melds());
+        final GuiyangRound restored = round.replay().restore();
+        assertEquals(round.view(), restored.view());
+        assertEquals(round.decision(), restored.decision());
+
+        round.step(Call.WIN);
+        assertEquals(owner.meldSlots(), round.view().seats().getFirst().meldSlots());
+        assertEquals(round.view(), round.viewFor(1).table());
+        assertTrue(spectator.meldSlots().getFirst().isEmpty());
     }
 
     @Test

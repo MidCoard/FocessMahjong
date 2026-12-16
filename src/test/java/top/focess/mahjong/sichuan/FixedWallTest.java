@@ -40,6 +40,7 @@ import java.util.EnumSet;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -154,12 +155,16 @@ class FixedWallTest {
         round.step(new Discard(Tile.DOTS_9));
         final long offerRevision = round.view().revision();
         assertEquals(1, round.decision().orElseThrow().seat());
+        assertEquals(List.of(Optional.empty(), Optional.empty()),
+                round.decision().orElseThrow().table().seats().getFirst().meldSlots());
         round.step(Call.WIN);
         assertTrue(round.view().details().wins().isEmpty());
         assertEquals(2, round.decision().orElseThrow().seat());
         round.step(Call.WIN);
 
         final TableView<SichuanDetails> table = round.view();
+        assertTrue(table.seats().getFirst().melds().isEmpty());
+        assertEquals(2, round.viewFor(0).table().seats().getFirst().melds().size());
         final long settlement = table.revision();
         final ResolvedClaim sharedClaim = new ResolvedClaim(offerRevision, settlement,
                 new TileOffer(0, Tile.DOTS_9, OfferKind.DISCARD), Call.WIN, List.of(1, 2));
