@@ -1,34 +1,37 @@
 plugins {
-    id("java")
+    `java-library`
+    `maven-publish`
 }
 
 group = "top.focess"
-version = "1.0"
+version = "2.0.0-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    }
+    withSourcesJar()
+}
 
 repositories {
     mavenCentral()
 }
 
 dependencies {
-    testImplementation(platform("org.junit:junit-bom:5.9.1"))
+    api("org.jspecify:jspecify:1.0.0")
+    testImplementation(platform("org.junit:junit-bom:5.12.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
-    implementation("top.focess:focess-util:1.1.17")
-    implementation("top.focess:focess-socket:1.1.7")
-    implementation("top.focess:focess-command:1.3.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 tasks.test {
     useJUnitPlatform()
 }
 
-tasks.jar {
-    manifest {
-        attributes(
-            "Main-Class" to "top.focess.mahjong.Launcher"
-        )
-    }
-
-    from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) }) {
-        exclude("META-INF/**")
+publishing {
+    publications {
+        create<MavenPublication>("library") {
+            from(components["java"])
+        }
     }
 }

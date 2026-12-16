@@ -1,2 +1,1 @@
-rootProject.name = "FocessMahjong"
-
+rootProject.name = "focess-mahjong"
