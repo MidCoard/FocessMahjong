@@ -2,41 +2,38 @@ package top.focess.mahjong.sichuan.hand;
 
 import top.focess.mahjong.hand.HandAnalysis;
 import top.focess.mahjong.hand.HandEvaluator;
+import top.focess.mahjong.round.opening.MissingSuitDeclarations;
 import top.focess.mahjong.tile.Suit;
 import top.focess.mahjong.tile.Tile;
 
-import java.util.Collections;
-import java.util.EnumSet;
+import org.jspecify.annotations.Nullable;
+
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
 /** Applies one seat's missing-suit declaration and Sichuan hand values. */
 public final class SichuanHandEvaluator extends HandEvaluator<HandScore> {
 
-    private final Suit missingSuit;
+    private final @Nullable Suit missingSuit;
 
-    public SichuanHandEvaluator(final Suit missingSuit) {
-        this.missingSuit = Objects.requireNonNull(missingSuit, "missingSuit");
+    public SichuanHandEvaluator(final @Nullable Suit missingSuit) {
+        this.missingSuit = missingSuit;
     }
 
-    public Suit missingSuit() {
+    public @Nullable Suit missingSuit() {
         return this.missingSuit;
     }
 
     /** Tiles in the declared suit must be discarded first. A round may still require a win. */
     public Set<Tile> discardableTiles(final List<Tile> hand) {
-        final Set<Tile> choices = EnumSet.noneOf(Tile.class);
-        choices.addAll(hand);
-        if (choices.stream().anyMatch(tile -> tile.suit() == this.missingSuit))
-            choices.removeIf(tile -> tile.suit() != this.missingSuit);
-        return Collections.unmodifiableSet(choices);
+        return this.missingSuit == null ? Set.copyOf(hand)
+                : MissingSuitDeclarations.discardableTiles(hand, this.missingSuit);
     }
 
     @Override
     protected Optional<HandScore> score(final HandAnalysis hand) {
-        if (hand.containsSuit(this.missingSuit))
+        if (this.missingSuit != null && hand.containsSuit(this.missingSuit))
             return Optional.empty();
 
         return hand.pattern().map(pattern -> {

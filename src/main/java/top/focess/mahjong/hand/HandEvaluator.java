@@ -12,7 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Evaluates numbered hands with declared pungs and kongs. Families supply their own intrinsic
+ * Evaluates numbered hands with declared sets. Families supply their own intrinsic
  * score and may impose extra conditions on wins from another seat.
  *
  * @param <S> the family's intrinsic score or winning pattern

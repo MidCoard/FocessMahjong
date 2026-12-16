@@ -1,11 +1,13 @@
 package top.focess.mahjong.sichuan;
 
 import top.focess.mahjong.action.Action;
+import top.focess.mahjong.action.ActionType;
 import top.focess.mahjong.action.Call;
 import top.focess.mahjong.action.DeclareKong;
 import top.focess.mahjong.action.DeclareMissingSuit;
 import top.focess.mahjong.action.Discard;
 import top.focess.mahjong.action.ExchangeTiles;
+import top.focess.mahjong.hand.MeldType;
 import top.focess.mahjong.round.RoundAction;
 import top.focess.mahjong.round.RoundReplay;
 import top.focess.mahjong.round.event.OfferKind;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -144,9 +147,9 @@ class FixedWallTest {
                 "C1 C1 C2 C2 C3 C3 C4 C4 C5 C5 C6 C6 C7"),
                 "B7 B8", List.of(Suit.CHARACTERS, Suit.CHARACTERS, Suit.BAMBOO, Suit.BAMBOO));
 
-        round.step(new DeclareKong(Tile.DOTS_1));
+        round.step(new DeclareKong(ActionType.CONCEALED_KONG, Tile.DOTS_1));
         assertEquals(Tile.BAMBOO_7, round.decision().orElseThrow().drawnTile().orElseThrow());
-        round.step(new DeclareKong(Tile.DOTS_2));
+        round.step(new DeclareKong(ActionType.CONCEALED_KONG, Tile.DOTS_2));
         assertEquals(Tile.BAMBOO_8, round.decision().orElseThrow().drawnTile().orElseThrow());
         round.step(new Discard(Tile.DOTS_9));
         final long offerRevision = round.view().revision();
@@ -202,7 +205,7 @@ class FixedWallTest {
     }
 
     @Test
-    void chengduRequiresTheDrawnTileToUpgradeAnExistingPung() {
+    void disablingDelayedKongChangesOnlyTheRetainedTileChoice() {
         final List<String> hands = List.of(
                 "D1 D2 D3 D4 D5 D6 D7 D8 D9 D9 D9 B8 B8 B8",
                 "D1 D1 D1 D2 D3 D4 D5 D6 D7 D8 B7 B7 B7",
@@ -210,24 +213,75 @@ class FixedWallTest {
                 "C1 C1 C2 C2 C3 C3 C4 C4 C5 C5 C6 B3 B4");
         final List<Suit> suits = List.of(Suit.CHARACTERS, Suit.CHARACTERS, Suit.DOTS, Suit.DOTS);
         final SichuanRound legacy = FixedWallTest.openedRound(SichuanRules.SICHUAN, hands, "B5 B6 B9 D9", suits);
-        final SichuanRound chengdu = FixedWallTest.openedRound(SichuanRules.CHENGDU_BLOOD_BATTLE,
+        final SichuanRound delayed = FixedWallTest.openedRound(SichuanRules.CHENGDU_BLOOD_BATTLE,
                 hands, "B5 B6 B9 D9", suits);
+        final SichuanSetup setup = delayed.replay().setup();
+        final Set<ActionType> actions = EnumSet.copyOf(setup.actions());
+        actions.remove(ActionType.DELAYED_KONG);
+        final SichuanRound strict = new RoundReplay<>(setup.withActions(actions), delayed.replay().actions()).restore();
+        final DeclareKong retainedTile = new DeclareKong(ActionType.DELAYED_KONG, Tile.DOTS_1);
         for (final Action action : List.of(new Discard(Tile.DOTS_1), Call.PUNG, new Discard(Tile.BAMBOO_7),
                 new Discard(Tile.BAMBOO_5), new Discard(Tile.BAMBOO_6), new Discard(Tile.BAMBOO_9))) {
             legacy.step(action);
-            chengdu.step(action);
+            strict.step(action);
+            delayed.step(action);
+            if (action == Call.PUNG)
+                assertFalse(delayed.decision().orElseThrow().legalActions().contains(retainedTile));
         }
-        final ResolvedClaim pung = chengdu.view().claims().getFirst();
+        final ResolvedClaim pung = strict.view().claims().getFirst();
         assertEquals(new TileOffer(0, Tile.DOTS_1, OfferKind.DISCARD), pung.offer());
         assertEquals(List.of(1), pung.recipients());
-        final PlayerView<Action, SichuanDetails> decision = chengdu.decision().orElseThrow();
+        final PlayerView<Action, SichuanDetails> decision = strict.decision().orElseThrow();
         assertEquals(1, decision.seat());
         assertEquals(Tile.DOTS_9, decision.drawnTile().orElseThrow());
         assertTrue(decision.hand().contains(Tile.DOTS_1));
-        final DeclareKong retainedTile = new DeclareKong(Tile.DOTS_1);
         assertTrue(legacy.decision().orElseThrow().legalActions().contains(retainedTile));
         assertFalse(decision.legalActions().contains(retainedTile));
-        assertThrows(IllegalArgumentException.class, () -> chengdu.step(retainedTile));
+        assertThrows(IllegalArgumentException.class, () -> strict.step(retainedTile));
+
+        assertTrue(delayed.decision().orElseThrow().legalActions().contains(retainedTile));
+        delayed.step(retainedTile);
+        assertEquals(OfferKind.ADDED_KONG, delayed.view().offer().orElseThrow().kind());
+        assertEquals(MeldType.PUNG, delayed.view().seats().get(1).melds().getFirst().type());
+        assertEquals(0, delayed.view().seats().get(1).score());
+        final SichuanRound robbed = delayed.replay().restore();
+        robbed.step(Call.WIN);
+        assertEquals(MeldType.PUNG, robbed.view().seats().get(1).melds().getFirst().type());
+        assertEquals(StandardPayment.ROBBING_KONG_WIN, robbed.view().transfers().getLast().reason());
+
+        delayed.step(Call.PASS);
+        assertEquals(MeldType.ADDED_KONG, delayed.view().seats().get(1).melds().getFirst().type());
+        assertEquals(3, delayed.view().seats().get(1).score());
+        assertEquals(1, delayed.decision().orElseThrow().seat());
+        assertTrue(delayed.decision().orElseThrow().drawnTile().isPresent());
+        assertEquals(delayed.decision(), delayed.replay().restore().decision());
+    }
+
+    @Test
+    void fourthTileDrawnAfterPungMayBeKeptUntilAnotherTurn() {
+        final List<String> hands = List.of(
+                "D1 D2 D3 D4 D5 D6 D7 D8 D9 D9 D9 B8 B8 B8",
+                "D1 D1 D2 D2 D3 D4 D5 D6 D7 D8 B7 B7 B7",
+                "C1 C2 C3 C4 C5 C6 C7 C8 C9 C9 C9 B1 B2",
+                "C1 C1 C2 C2 C3 C3 C4 C4 C5 C5 C6 B3 B4");
+        final SichuanRound round = FixedWallTest.openedRound(SichuanRules.CHENGDU_BLOOD_BATTLE, hands,
+                "B5 B6 B9 D1 B5 B6 B9 D9", List.of(Suit.CHARACTERS, Suit.CHARACTERS, Suit.DOTS, Suit.DOTS));
+        round.step(new Discard(Tile.DOTS_1));
+        round.step(Call.PUNG);
+        final DeclareKong fresh = new DeclareKong(ActionType.ADDED_KONG, Tile.DOTS_1);
+        final DeclareKong delayed = new DeclareKong(ActionType.DELAYED_KONG, Tile.DOTS_1);
+        for (final Tile draw : List.of(Tile.DOTS_1, Tile.DOTS_9)) {
+            for (final Tile tile : List.of(Tile.BAMBOO_7, Tile.BAMBOO_5, Tile.BAMBOO_6, Tile.BAMBOO_9))
+                round.step(new Discard(tile));
+            final PlayerView<Action, SichuanDetails> turn = round.decision().orElseThrow();
+            assertEquals(draw, turn.drawnTile().orElseThrow());
+            assertEquals(draw == Tile.DOTS_1, turn.legalActions().contains(fresh));
+            assertEquals(draw != Tile.DOTS_1, turn.legalActions().contains(delayed));
+        }
+        assertThrows(IllegalArgumentException.class, () -> round.step(fresh));
+        round.step(delayed);
+        round.step(Call.PASS);
+        assertEquals(MeldType.ADDED_KONG, round.view().seats().get(1).melds().getFirst().type());
     }
 
     @Test
@@ -357,7 +411,9 @@ class FixedWallTest {
     }
 
     private static Action choose(final PlayerView<Action, SichuanDetails> decision, final Random random, final boolean varySuit) {
-        final List<Action> choices = decision.legalActions();
+        // Keep the scripted discards stable when a retained fourth tile can also be played.
+        final List<Action> choices = decision.legalActions().stream()
+                .filter(action -> action.type() != ActionType.DELAYED_KONG).toList();
         if (choices.contains(Call.WIN))
             return Call.WIN;
         if (choices.getFirst() instanceof DeclareMissingSuit) {

@@ -113,8 +113,25 @@ public final class PlayerHand {
         this.melds.set(pung, new Meld(MeldType.ADDED_KONG, tile));
     }
 
+    /** The claimed tile comes from a discard. Both other faces must be held. */
+    public boolean canChow(final Tile first, final Tile offered) {
+        final List<Tile> sequence = new Meld(MeldType.CHOW, first).tiles();
+        return sequence.contains(offered) && sequence.stream().allMatch(tile -> tile == offered || this.hand.contains(tile));
+    }
+
+    public void chow(final Tile first, final Tile offered) {
+        if (!this.canChow(first, offered))
+            throw new IllegalStateException("Cannot complete the selected chow");
+        final Meld meld = new Meld(MeldType.CHOW, first);
+        for (final Tile tile : meld.tiles())
+            if (tile != offered)
+                this.removeTile(tile);
+        this.melds.add(meld);
+    }
+
     public void formMeld(final Tile tile, final MeldType type) {
         final int fromHand = switch (type) {
+            case CHOW -> throw new IllegalArgumentException("Use chow for a sequence");
             case PUNG -> 2;
             case DISCARD_KONG -> 3;
             case CONCEALED_KONG -> 4;

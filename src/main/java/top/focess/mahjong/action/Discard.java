@@ -7,9 +7,14 @@ import java.util.Objects;
 /**
  * Discards one copy of the given tile type.
  */
-public record Discard(Tile tile) implements PlayAction {
+public record Discard(Tile tile) implements Action {
 
     public Discard {
         Objects.requireNonNull(tile, "tile");
+    }
+
+    @Override
+    public ActionType type() {
+        return ActionType.DISCARD;
     }
 }

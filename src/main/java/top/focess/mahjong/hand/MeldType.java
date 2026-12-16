@@ -1,9 +1,10 @@
 package top.focess.mahjong.hand;
 
 /**
- * Identical-tile melds, including the source of the fourth tile.
+ * Declared melds, including the source of the fourth tile.
  */
 public enum MeldType {
+    CHOW(3),
     PUNG(3),
     CONCEALED_KONG(4),
     DISCARD_KONG(4),

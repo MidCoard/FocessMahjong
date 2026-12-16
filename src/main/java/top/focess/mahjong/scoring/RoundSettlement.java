@@ -50,8 +50,8 @@ public class RoundSettlement {
                 if (this.rates.discard() > 0)
                     this.pay(revision, source, seat, this.rates.discard(), StandardPayment.DISCARD_KONG);
             }
-            case PUNG -> {
-                // No payment for a pung.
+            case CHOW, PUNG -> {
+                // Neither claim earns a kong payment.
             }
         }
     }

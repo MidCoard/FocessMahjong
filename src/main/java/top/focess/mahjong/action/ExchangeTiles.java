@@ -16,4 +16,9 @@ public record ExchangeTiles(List<Tile> tiles) implements Action {
         if (tiles.getFirst().suit() != tiles.getLast().suit())
             throw new IllegalArgumentException("Exchange tiles must share a suit");
     }
+
+    @Override
+    public ActionType type() {
+        return ActionType.EXCHANGE_TILES;
+    }
 }

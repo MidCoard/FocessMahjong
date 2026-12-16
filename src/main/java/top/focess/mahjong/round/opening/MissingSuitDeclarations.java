@@ -3,10 +3,14 @@ package top.focess.mahjong.round.opening;
 import top.focess.mahjong.action.Action;
 import top.focess.mahjong.action.DeclareMissingSuit;
 import top.focess.mahjong.tile.Suit;
+import top.focess.mahjong.tile.Tile;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /** Private missing-suit choices, submitted once per player in seat order. */
 public final class MissingSuitDeclarations {
@@ -21,6 +25,15 @@ public final class MissingSuitDeclarations {
         if (seats < 1)
             throw new IllegalArgumentException("Missing-suit declarations require players");
         this.seats = seats;
+    }
+
+    /** Once declared, tiles in the missing suit take priority over every other discard. */
+    public static Set<Tile> discardableTiles(final List<Tile> hand, final Suit missingSuit) {
+        final Set<Tile> choices = EnumSet.noneOf(Tile.class);
+        choices.addAll(hand);
+        if (choices.stream().anyMatch(tile -> tile.suit() == missingSuit))
+            choices.removeIf(tile -> tile.suit() != missingSuit);
+        return Collections.unmodifiableSet(choices);
     }
 
     public List<Action> choices() {

@@ -1,21 +1,26 @@
 package top.focess.mahjong.round;
 
 import top.focess.mahjong.action.Action;
+import top.focess.mahjong.action.ActionType;
 import top.focess.mahjong.action.Call;
 import top.focess.mahjong.action.DeclareKong;
+import top.focess.mahjong.action.DeclareMissingSuit;
 import top.focess.mahjong.action.Discard;
-import top.focess.mahjong.action.PlayAction;
+import top.focess.mahjong.action.ExchangeTiles;
 import top.focess.mahjong.hand.HandEvaluator;
 import top.focess.mahjong.hand.MeldType;
 import top.focess.mahjong.hand.PlayerHand;
 import top.focess.mahjong.round.event.OfferKind;
 import top.focess.mahjong.round.event.ResolvedClaim;
 import top.focess.mahjong.round.event.TileOffer;
+import top.focess.mahjong.round.opening.MissingSuitDeclarations;
+import top.focess.mahjong.round.opening.OpeningExchange;
 import top.focess.mahjong.round.view.PlayerView;
 import top.focess.mahjong.round.view.RoundPhase;
 import top.focess.mahjong.round.view.SeatView;
 import top.focess.mahjong.round.view.TableView;
 import top.focess.mahjong.scoring.RoundSettlement;
+import top.focess.mahjong.tile.Suit;
 import top.focess.mahjong.tile.Tile;
 
 import org.jspecify.annotations.Nullable;
@@ -30,23 +35,25 @@ import java.util.OptionalInt;
 import java.util.Set;
 
 /**
- * Round lifecycle for numbered-tile games with pungs, kongs and no chow. The engine owns turn
- * order, private replies, tile movement and the action log. A family supplies its opening,
+ * Round lifecycle for numbered-tile games. The engine owns turn
+ * order, private replies, tile movement and the action log. A family supplies its actions,
  * eligibility rules, payments, stopping conditions and immutable public details.
  *
- * @param <A> accepted action type
  * @param <F> public family-specific details
  * @param <S> intrinsic hand score
  */
-public abstract class SuitedRound<A extends Action, F, S> implements MahjongRound<A, PlayerView<A, F>> {
+public abstract class SuitedRound<F, S> implements MahjongRound<Action, PlayerView<Action, F>> {
 
     private static final Tile[] FACES = Tile.values();
     private static final Set<Tile> ALL_FACES = Set.of(SuitedRound.FACES);
 
     private final int dealer;
+    private final Set<ActionType> actions;
+    private final @Nullable OpeningExchange exchange;
+    private final @Nullable MissingSuitDeclarations declarations;
     private final Deque<Tile> wall;
     private final List<PlayerHand> hands;
-    private final List<RoundAction<A>> moves = new ArrayList<>();
+    private final List<RoundAction<Action>> moves = new ArrayList<>();
     private final List<ResolvedClaim> claims = new ArrayList<>();
     private int actor;
     private @Nullable Tile drawn;
@@ -54,11 +61,16 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
     private @Nullable ClaimWindow pending;
     private Optional<RoundResult> result = Optional.empty();
 
-    protected SuitedRound(final SuitedSetup<?> setup, final int firstActor) {
+    protected SuitedRound(final SuitedSetup<?> setup) {
         this.dealer = setup.dealer();
+        this.actions = ActionType.validated(setup.actions());
         this.wall = new ArrayDeque<>(setup.drawOrder());
         this.hands = PlayerHand.deal(this.wall, setup.playerCount(), this.dealer);
-        this.actor = Objects.checkIndex(firstActor, setup.playerCount());
+        this.exchange = this.actions.contains(ActionType.EXCHANGE_TILES)
+                ? new OpeningExchange(this.hands, setup.exchangeOffset()) : null;
+        this.declarations = this.actions.contains(ActionType.DECLARE_MISSING_SUIT)
+                ? new MissingSuitDeclarations(setup.playerCount()) : null;
+        this.actor = this.exchange != null || this.declarations != null ? 0 : this.dealer;
     }
 
     /** Public state never identifies a responder before the offer is resolved. */
@@ -74,23 +86,29 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
                 ? OptionalInt.of(this.actor) : OptionalInt.empty();
         final RoundPhase phase = this.phase();
         return new TableView<>(this.revision(), this.dealer, phase, visible, this.wall.size(),
+                this.exchange == null ? OptionalInt.empty() : this.exchange.visibleOffset(),
+                this.declarations == null ? List.of() : this.declarations.visible(),
                 Optional.ofNullable(this.pending).map(ClaimWindow::offer), seats, payments.transfers(),
                 this.claims, this.details());
     }
 
-    protected RoundPhase phase() {
+    private RoundPhase phase() {
+        if (this.exchange != null && !this.exchange.complete())
+            return RoundPhase.EXCHANGING;
+        if (this.declarations != null && !this.declarations.complete())
+            return RoundPhase.DECLARING;
         if (this.result.isPresent())
             return RoundPhase.FINISHED;
         return this.pending == null ? RoundPhase.TURN : RoundPhase.REACTING;
     }
 
     @Override
-    public final Optional<PlayerView<A, F>> decision() {
+    public final Optional<PlayerView<Action, F>> decision() {
         return this.result.isPresent() ? Optional.empty() : Optional.of(this.viewFor(this.actor));
     }
 
     /** Only the acting player sees choices and a private draw. An offer hides the preceding draw. */
-    public final PlayerView<A, F> viewFor(final int seat) {
+    public final PlayerView<Action, F> viewFor(final int seat) {
         final boolean acting = this.result.isEmpty() && seat == this.actor;
         final Optional<Tile> draw = acting && this.pending == null ? Optional.ofNullable(this.drawn) : Optional.empty();
         return new PlayerView<>(seat, this.view(), this.hands.get(seat).sortedHand(), draw,
@@ -103,31 +121,32 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
     }
 
     @Override
-    public final void step(final int seat, final long expectedRevision, final A action) {
+    public final void step(final int seat, final long expectedRevision, final Action action) {
         if (this.result.isPresent() || expectedRevision != this.revision())
             throw new IllegalStateException("The decision is no longer current");
         if (seat != this.actor)
             throw new IllegalArgumentException("Seat " + seat + " cannot act at this decision");
-        final List<A> choices = this.legalActions();
+        final List<Action> choices = this.legalActions();
         if (action == null || choices.stream().noneMatch(choice -> choice.equals(action)))
             throw new IllegalArgumentException("Illegal action for seat " + seat);
 
         this.moves.add(new RoundAction<>(seat, action));
         if (this.pending != null && action instanceof Call call)
             this.reply(this.pending, call, choices.contains(Call.WIN));
-        else if (action instanceof PlayAction play)
-            this.play(play);
         else
-            this.actor = this.applyOpening(seat, action);
+            this.play(action);
     }
 
     /** Owner shortcut for the current decision. */
-    public final void step(final A action) {
+    public final void step(final Action action) {
         this.step(this.actor, this.revision(), action);
     }
 
+    /** The full private deal and choices for owner-side replay and dataset generation. */
+    public abstract RoundReplay<Action, ? extends SuitedRound<F, S>, ?> replay();
+
     /** Snapshot for the owner, including the acting seat for every private reply. */
-    protected final List<RoundAction<A>> history() {
+    protected final List<RoundAction<Action>> history() {
         return List.copyOf(this.moves);
     }
 
@@ -167,22 +186,21 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
 
     protected abstract HandEvaluator<S> evaluator(int seat);
 
-    /** Return family-specific opening choices or the ordinary choices from playActions(). */
-    protected abstract List<A> legalActions();
-
-    /** Apply an opening choice and return the next seat. */
-    protected int applyOpening(final int seat, final A action) {
-        throw new IllegalArgumentException("This round has no opening choices");
+    private List<Action> legalActions() {
+        return switch (this.phase()) {
+            case EXCHANGING -> Objects.requireNonNull(this.exchange).choices();
+            case DECLARING -> Objects.requireNonNull(this.declarations).choices();
+            case REACTING -> List.copyOf(this.reactions(this.actor, Objects.requireNonNull(this.pending)));
+            case TURN -> this.turnActions();
+            case FINISHED -> List.of();
+        };
     }
 
-    protected final List<PlayAction> playActions() {
-        if (this.pending != null)
-            return List.copyOf(this.reactions(this.actor, this.pending));
-
+    private List<Action> turnActions() {
         final PlayerHand hand = this.hands.get(this.actor);
         final boolean mayDeclare = this.drawn != null || !hand.hasDeclaredMelds();
-        final List<PlayAction> choices = new ArrayList<>();
-        if (mayDeclare && this.evaluate(this.actor, null).isPresent()) {
+        final List<Action> choices = new ArrayList<>();
+        if (mayDeclare && this.actions.contains(ActionType.WIN) && this.evaluate(this.actor, null).isPresent()) {
             if (this.mustWin())
                 return List.of(Call.WIN);
             choices.add(Call.WIN);
@@ -195,9 +213,17 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
                 continue;
             if (allowed.contains(tile))
                 choices.add(new Discard(tile));
-            if (mayDeclare && !this.wall.isEmpty() && this.canUseTile(this.actor, tile)
-                    && (count == 4 || hand.hasPung(tile) && this.canUpgradePung(tile)))
-                choices.add(new DeclareKong(tile));
+            if (!mayDeclare || this.wall.isEmpty() || !this.canUseTile(this.actor, tile))
+                continue;
+            final ActionType kind;
+            if (count == 4)
+                kind = ActionType.CONCEALED_KONG;
+            else if (this.drawn != null && hand.hasPung(tile))
+                kind = ActionType.pungUpgrade(tile, this.drawn);
+            else
+                continue;
+            if (this.actions.contains(kind))
+                choices.add(new DeclareKong(kind, tile));
         }
         return List.copyOf(choices);
     }
@@ -206,25 +232,37 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
         final TileOffer offer = window.offer();
         if (!this.settlement().isActive(seat) || !this.canUseTile(seat, offer.tile()))
             return List.of();
-        final boolean win = this.evaluate(seat, offer)
+        final boolean win = this.actions.contains(ActionType.WIN) && this.evaluate(seat, offer)
                 .filter(score -> this.canClaimWin(seat, offer, score)).isPresent();
         if (win && this.mustWin())
             return List.of(Call.WIN);
-        return window.choices(this.hands.get(seat), win, this.wall.size());
+        return window.choices(this.hands.get(seat), win, this.wall.size(), this.actions,
+                this.actions.contains(ActionType.CHOW) && seat == this.nextActive(offer.source()));
     }
 
-    private void play(final PlayAction action) {
+    private void play(final Action action) {
         final PlayerHand hand = this.hands.get(this.actor);
         switch (action) {
+            case ExchangeTiles exchangeTiles -> {
+                Objects.requireNonNull(this.exchange).submit(this.actor, exchangeTiles);
+                if (!this.exchange.complete())
+                    this.actor++;
+                else
+                    this.actor = this.declarations == null ? this.dealer : 0;
+            }
+            case DeclareMissingSuit declaration -> {
+                Objects.requireNonNull(this.declarations).submit(this.actor, declaration);
+                this.actor = this.declarations.complete() ? this.dealer : this.actor + 1;
+            }
             case Discard discard -> {
                 hand.discard(discard.tile(), this.revision());
                 this.openOffer(discard.tile(), OfferKind.DISCARD);
             }
             case DeclareKong kong -> {
-                if (hand.hasPung(kong.tile()))
-                    this.openOffer(kong.tile(), OfferKind.ADDED_KONG);
-                else
+                if (kong.type() == ActionType.CONCEALED_KONG)
                     this.meld(this.actor, this.actor, kong.tile(), MeldType.CONCEALED_KONG);
+                else
+                    this.openOffer(kong.tile(), OfferKind.ADDED_KONG);
             }
             case Call call -> {
                 // WIN is the only call offered outside a reaction window.
@@ -285,6 +323,10 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
             }
             case KONG -> this.meld(first, source, tile, MeldType.DISCARD_KONG);
             case PUNG -> this.meld(first, source, tile, MeldType.PUNG);
+            case CHOW_LOW, CHOW_MIDDLE, CHOW_HIGH -> {
+                this.hands.get(first).chow(claim.call().chowStart(tile).orElseThrow(), tile);
+                this.finishMeld(first, source, MeldType.CHOW);
+            }
             case PASS -> throw new IllegalStateException("A pass cannot resolve an offer");
         }
     }
@@ -296,8 +338,12 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
             hand.upgradePung(tile);
         else
             hand.formMeld(tile, type);
+        this.finishMeld(seat, source, type);
+    }
+
+    private void finishMeld(final int seat, final int source, final MeldType type) {
         this.settlement().settleMeld(this.revision(), seat, source, type);
-        if (type == MeldType.PUNG) {
+        if (type == MeldType.PUNG || type == MeldType.CHOW) {
             this.actor = seat;
             this.drawn = null;
             this.replacement = false;
@@ -315,12 +361,14 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
             this.result = Optional.of(payments.result());
             return;
         }
+        this.draw(this.nextActive(source), false);
+    }
+
+    private int nextActive(final int source) {
         for (int offset = 1; offset <= this.hands.size(); offset++) {
             final int next = (source + offset) % this.hands.size();
-            if (payments.isActive(next)) {
-                this.draw(next, false);
-                return;
-            }
+            if (this.settlement().isActive(next))
+                return next;
         }
         throw new IllegalStateException("No active player in an unfinished round");
     }
@@ -336,6 +384,8 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
 
     private Optional<S> evaluate(final int seat, final @Nullable TileOffer offer) {
         final PlayerHand hand = this.hands.get(seat);
+        if (this.hasMissingSuit(seat))
+            return Optional.empty();
         final HandEvaluator<S> evaluator = this.evaluator(seat);
         if (offer == null)
             return evaluator.evaluate(hand.concealed(), hand.melds());
@@ -383,17 +433,24 @@ public abstract class SuitedRound<A extends Action, F, S> implements MahjongRoun
         return false;
     }
 
-    protected Set<Tile> discardable(final int seat) {
-        return SuitedRound.ALL_FACES;
+    protected final @Nullable Suit missingSuit(final int seat) {
+        return this.declarations == null ? null : this.declarations.visible().get(seat);
+    }
+
+    protected final boolean hasMissingSuit(final int seat) {
+        final @Nullable Suit suit = this.missingSuit(seat);
+        return suit != null && this.hands.get(seat).concealed().stream().anyMatch(tile -> tile.suit() == suit);
+    }
+
+    private Set<Tile> discardable(final int seat) {
+        final @Nullable Suit suit = this.missingSuit(seat);
+        return suit == null ? SuitedRound.ALL_FACES
+                : MissingSuitDeclarations.discardableTiles(this.hands.get(seat).concealed(), suit);
     }
 
     /** Whether a tile may be claimed or used for a kong, independent of discard restrictions. */
-    protected boolean canUseTile(final int seat, final Tile tile) {
-        return true;
-    }
-
-    protected boolean canUpgradePung(final Tile tile) {
-        return true;
+    private boolean canUseTile(final int seat, final Tile tile) {
+        return tile.suit() != this.missingSuit(seat);
     }
 
     protected void declinedWin(final int seat, final TileOffer offer, final S score) {

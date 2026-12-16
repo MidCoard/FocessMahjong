@@ -1,7 +1,10 @@
 package top.focess.mahjong.round;
 
+import top.focess.mahjong.action.ActionType;
 import top.focess.mahjong.tile.Tile;
 import top.focess.mahjong.tile.TileSet;
+
+import java.util.Set;
 
 /** Defaults for families using the numbered wall. Each family controls its shuffle and opening. */
 public interface SuitedRules<R extends MahjongRound<?, ?>> extends MahjongRules<R> {
@@ -15,6 +18,9 @@ public interface SuitedRules<R extends MahjongRound<?, ?>> extends MahjongRules<
     default int defaultPlayerCount() {
         return 4;
     }
+
+    /** Chooses the shared opening, turn and response actions enabled for this profile. */
+    Set<ActionType> actions();
 
     /** Starts a default table with seat zero as dealer. */
     default R start(final long seed) {

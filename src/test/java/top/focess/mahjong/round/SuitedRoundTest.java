@@ -1,20 +1,24 @@
 package top.focess.mahjong.round;
 
 import top.focess.mahjong.action.Action;
+import top.focess.mahjong.action.ActionType;
 import top.focess.mahjong.action.Call;
+import top.focess.mahjong.action.DeclareKong;
 import top.focess.mahjong.action.DeclareMissingSuit;
 import top.focess.mahjong.action.Discard;
 import top.focess.mahjong.action.ExchangeTiles;
-import top.focess.mahjong.action.PlayAction;
 import top.focess.mahjong.guiyang.GuiyangRound;
 import top.focess.mahjong.guiyang.GuiyangSetup;
 import top.focess.mahjong.guiyang.view.GuiyangDetails;
 import top.focess.mahjong.hand.Meld;
 import top.focess.mahjong.hand.MeldType;
 import top.focess.mahjong.hand.PlayerHand;
+import top.focess.mahjong.round.event.OfferKind;
+import top.focess.mahjong.round.event.TileOffer;
 import top.focess.mahjong.round.opening.MissingSuitDeclarations;
 import top.focess.mahjong.round.opening.OpeningExchange;
 import top.focess.mahjong.round.view.PlayerView;
+import top.focess.mahjong.round.view.RoundPhase;
 import top.focess.mahjong.scoring.StandardPayment;
 import top.focess.mahjong.sichuan.SichuanRound;
 import top.focess.mahjong.sichuan.SichuanSetup;
@@ -27,8 +31,10 @@ import top.focess.mahjong.tile.TileSet;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -60,7 +66,7 @@ class SuitedRoundTest {
         restoredSichuan.step(1, 9, Call.KONG);
         restoredGuiyang.step(1, 1, Call.KONG);
         final PlayerView<Action, SichuanDetails> first = restoredSichuan.decision().orElseThrow();
-        final PlayerView<PlayAction, GuiyangDetails> second = restoredGuiyang.decision().orElseThrow();
+        final PlayerView<Action, GuiyangDetails> second = restoredGuiyang.decision().orElseThrow();
         assertEquals(first.hand(), second.hand());
         assertEquals(Optional.of(Tile.BAMBOO_4), first.drawnTile());
         assertEquals(first.drawnTile(), second.drawnTile());
@@ -88,6 +94,94 @@ class SuitedRoundTest {
     }
 
     @Test
+    void bothFamiliesOfferTheSameDelayedKongAndApplyTheirOwnPayments() {
+        final List<Tile> wall = SuitedRoundTest.wall();
+        final SichuanRound sichuan = SuitedRoundTest.openSichuan(wall);
+        final GuiyangRound guiyang = new GuiyangSetup(0, wall).start();
+        final DeclareKong delayed = new DeclareKong(ActionType.DELAYED_KONG, Tile.BAMBOO_9);
+        final List<SuitedRound<?, ?>> rounds = List.of(sichuan, guiyang);
+        for (final SuitedRound<?, ?> round : rounds) {
+            round.step(new Discard(Tile.BAMBOO_9));
+            round.step(Call.PUNG);
+            assertThrows(IllegalArgumentException.class, () -> round.step(delayed));
+            round.step(new Discard(Tile.BAMBOO_4));
+            for (int turn = 0; turn < 3; turn++) {
+                while (round.view().offer().isPresent())
+                    round.step(Call.PASS);
+                round.step(new Discard(round.decision().orElseThrow().drawnTile().orElseThrow()));
+            }
+            while (round.view().offer().isPresent())
+                round.step(Call.PASS);
+            assertEquals(1, round.decision().orElseThrow().seat());
+            assertTrue(round.decision().orElseThrow().legalActions().contains(delayed));
+            round.step(delayed);
+            assertEquals(List.of(new Meld(MeldType.ADDED_KONG, Tile.BAMBOO_9)), round.view().seats().get(1).melds());
+            assertEquals(50, round.view().wallSize());
+        }
+        assertEquals(3, sichuan.view().seats().get(1).score());
+        assertEquals(9, guiyang.view().seats().get(1).score());
+        assertEquals(sichuan.decision(), sichuan.replay().restore().decision());
+        assertEquals(guiyang.decision(), guiyang.replay().restore().decision());
+    }
+
+    @Test
+    void aProfileCanEnableDiscardClaimsIndependently() {
+        final ClaimWindow window = new ClaimWindow(new TileOffer(0, Tile.DOTS_1, OfferKind.DISCARD), 1);
+        final PlayerHand hand = new PlayerHand();
+        for (int i = 0; i < 3; i++)
+            hand.draw(Tile.DOTS_1);
+        assertEquals(List.of(Call.PUNG, Call.PASS), window.choices(hand, false, 1, Set.of(ActionType.PUNG, ActionType.PASS), true));
+        assertEquals(List.of(Call.KONG, Call.PASS), window.choices(hand, false, 1, Set.of(ActionType.DISCARD_KONG, ActionType.PASS), true));
+        assertEquals(List.of(), window.choices(hand, false, 1, Set.of(), true));
+        assertEquals(List.of(Call.WIN, Call.PASS), window.choices(hand, true, 1, Set.of(ActionType.WIN, ActionType.PASS), true));
+    }
+
+    @Test
+    void bothFamiliesCanSelectEitherOpeningOrSkipBothWithANonzeroDealer() {
+        final List<Tile> wall = SuitedRoundTest.wall();
+        final GuiyangSetup guiyang = new GuiyangSetup(2, wall);
+        final SichuanSetup sichuan = new SichuanSetup(SichuanRules.SICHUAN, 4, 2, 1, wall);
+        for (final boolean exchange : List.of(false, true)) {
+            for (final boolean declare : List.of(false, true)) {
+                final Set<ActionType> actions = EnumSet.of(ActionType.DISCARD);
+                if (exchange)
+                    actions.add(ActionType.EXCHANGE_TILES);
+                if (declare)
+                    actions.add(ActionType.DECLARE_MISSING_SUIT);
+                final List<SuitedRound<?, ?>> rounds = List.of(guiyang.withActions(actions).start(),
+                        sichuan.withActions(actions).start());
+                actions.clear();
+                for (final SuitedRound<?, ?> round : rounds) {
+                    if (exchange) {
+                        for (int seat = 0; seat < 4; seat++) {
+                            assertEquals(RoundPhase.EXCHANGING, round.view().phase());
+                            assertTrue(round.view().exchangeOffset().isEmpty());
+                            round.step(new ExchangeTiles(List.of(Tile.DOTS_1, Tile.DOTS_2, Tile.DOTS_3)));
+                        }
+                    }
+                    if (declare) {
+                        for (int seat = 0; seat < 4; seat++) {
+                            assertEquals(RoundPhase.DECLARING, round.view().phase());
+                            assertTrue(round.view().missingSuits().isEmpty());
+                            round.step(new DeclareMissingSuit(Suit.BAMBOO));
+                        }
+                    }
+                    assertEquals(exchange, round.view().exchangeOffset().isPresent());
+                    assertEquals(declare ? 4 : 0, round.view().missingSuits().size());
+                    assertEquals(RoundPhase.TURN, round.view().phase());
+                    assertEquals(2, round.decision().orElseThrow().seat());
+                    assertEquals(!declare, round.viewFor(2).legalActions().contains(new Discard(Tile.DOTS_1)));
+                    assertTrue(round.viewFor(2).legalActions().contains(new Discard(Tile.BAMBOO_9)));
+                    assertEquals(round.decision(), round.replay().restore().decision());
+                }
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> guiyang.withActions(Set.of(ActionType.WIN)));
+        assertThrows(IllegalArgumentException.class, () -> sichuan.withActions(Set.of(ActionType.DISCARD,
+                ActionType.DELAYED_KONG)));
+    }
+
+    @Test
     void invalidRepliesCannotAdvanceTheLogOrChangeThePendingDecision() {
         final List<Tile> wall = SuitedRoundTest.wall();
         final SichuanRound sichuan = SuitedRoundTest.openSichuan(wall);
@@ -96,7 +190,7 @@ class SuitedRoundTest {
         sichuan.step(discard);
         guiyang.step(discard);
         final PlayerView<Action, SichuanDetails> first = sichuan.decision().orElseThrow();
-        final PlayerView<PlayAction, GuiyangDetails> second = guiyang.decision().orElseThrow();
+        final PlayerView<Action, GuiyangDetails> second = guiyang.decision().orElseThrow();
         assertThrows(IllegalStateException.class, () -> sichuan.step(1, 8, Call.PUNG));
         assertThrows(IllegalStateException.class, () -> guiyang.step(1, 0, Call.PUNG));
         assertThrows(IllegalArgumentException.class, () -> sichuan.step(2, 9, Call.PUNG));
@@ -113,12 +207,12 @@ class SuitedRoundTest {
     void guiyangReplayChecksTheRecordedSeatEvenWhenTheActionIsLegal() {
         final GuiyangSetup setup = new GuiyangSetup(0, SuitedRoundTest.wall());
         final GuiyangRound round = setup.start();
-        final PlayAction discard = new Discard(Tile.BAMBOO_9);
+        final Action discard = new Discard(Tile.BAMBOO_9);
         round.step(discard);
-        final RoundReplay<PlayAction, GuiyangRound, GuiyangSetup> replay = round.replay();
+        final RoundReplay<Action, GuiyangRound, GuiyangSetup> replay = round.replay();
         assertEquals(List.of(new RoundAction<>(0, discard)), replay.actions());
         assertThrows(UnsupportedOperationException.class, () -> replay.actions().clear());
-        final RoundReplay<PlayAction, GuiyangRound, GuiyangSetup> wrongSeat =
+        final RoundReplay<Action, GuiyangRound, GuiyangSetup> wrongSeat =
                 new RoundReplay<>(setup, List.of(new RoundAction<>(2, discard)));
         assertThrows(IllegalArgumentException.class, wrongSeat::restore);
         assertEquals(round.decision(), replay.restore().decision());

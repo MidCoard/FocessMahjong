@@ -1,11 +1,13 @@
 package top.focess.mahjong.sichuan;
 
+import top.focess.mahjong.action.ActionType;
 import top.focess.mahjong.round.RoundSeedVersion;
 import top.focess.mahjong.round.SuitedSetup;
 import top.focess.mahjong.sichuan.rule.SichuanRules;
 import top.focess.mahjong.tile.Tile;
 
 import java.util.List;
+import java.util.Set;
 import java.util.random.RandomGenerator;
 
 /**
@@ -13,9 +15,20 @@ import java.util.random.RandomGenerator;
  * Only the round owner should have access while play is in progress.
  */
 public record SichuanSetup(SichuanRules rules, int playerCount, int dealer, int exchangeOffset,
-                            List<Tile> drawOrder) implements SuitedSetup<SichuanRound> {
+                            List<Tile> drawOrder, Set<ActionType> actions) implements SuitedSetup<SichuanRound> {
+
+    public SichuanSetup(final SichuanRules rules, final int playerCount, final int dealer, final int exchangeOffset,
+                            final List<Tile> drawOrder) {
+        this(rules, playerCount, dealer, exchangeOffset, drawOrder, rules.actions());
+    }
+
+    @Override
+    public SichuanSetup withActions(final Set<ActionType> actions) {
+        return new SichuanSetup(this.rules, this.playerCount, this.dealer, this.exchangeOffset, this.drawOrder, actions);
+    }
 
     public SichuanSetup {
+        actions = ActionType.validated(actions);
         drawOrder = SuitedSetup.validatedWall(rules, playerCount, dealer, drawOrder);
         if (exchangeOffset < 1 || exchangeOffset >= playerCount)
             throw new IllegalArgumentException("Exchange offset must move tiles to another seat");

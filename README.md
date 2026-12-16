@@ -1,6 +1,6 @@
 # FocessMahjong
 
-A headless Java 21 Mahjong library. It supports Sichuan Mahjong and Guiyang Zhuoji (贵阳捉鸡麻将). Each round runs in memory. The caller supplies one legal action at a time, and the engine advances to the next decision or the final settlement.
+A headless Java 21 Mahjong library. Sichuan Mahjong and Guiyang Zhuoji (贵阳捉鸡麻将) accept one action at a time. The [Chinese Standard competition engine](#competition-replay) handles simultaneous replies using a 136-tile wall and a supplied fan calculator. Each round runs in memory.
 
 ## Use the library
 
@@ -33,10 +33,18 @@ Both rule families support `rules.start(seed)` and `rules.start(seed, seats, dea
 
 FocessMahjongSimulator is the separate application for batch play and dataset generation.
 
+## Competition replay
+
+[McrRound](src/main/java/top/focess/mahjong/mcr/McrRound.java) accepts an ordered 136-tile wall, prevailing wind and a caller-supplied [McrFanCalculator](src/main/java/top/focess/mahjong/mcr/McrFanCalculator.java). The calculator receives the candidate separately from the concealed tiles. It returns scoring patterns with unit values and counts, or an empty list for an incomplete hand. Java sums the products for the eight-point eligibility check and four-seat payments. The library has no Python dependency.
+
+Call `legalActions(seat)` for seats 0 through 3 and submit all four [McrMove](src/main/java/top/focess/mahjong/mcr/McrMove.java) replies in seat order to `step(replies)`, including forced passes. A chow identifies its **middle** tile. Both chow and pung include the outgoing discard. The round checks all four replies before applying the highest-priority one. After settlement, every legal set is empty and `fan(seat)` returns -2. Read final points from `result()` and scoring patterns from `McrResult.breakdown()`.
+
+The round exposes the deal, private draws, `hand(seat)` and `packs(seat)` to the owner. Hide other players’ hands, draws and concealed kong faces from agents. The simulator uses the same observation builder for training exports and live matches.
+
 ## Guiyang Zhuoji
 
 ```java
-import top.focess.mahjong.action.PlayAction;
+import top.focess.mahjong.action.Action;
 import top.focess.mahjong.guiyang.GuiyangRound;
 import top.focess.mahjong.guiyang.GuiyangRules;
 import top.focess.mahjong.guiyang.view.GuiyangDetails;
@@ -44,7 +52,7 @@ import top.focess.mahjong.round.view.PlayerView;
 
 final GuiyangRound round = GuiyangRules.GUIYANG_ZHUOJI.start(42L, 4, 0);
 while (round.result().isEmpty()) {
-    final PlayerView<PlayAction, GuiyangDetails> next = round.decision().orElseThrow();
+    final PlayerView<Action, GuiyangDetails> next = round.decision().orElseThrow();
     round.step(next.seat(), next.revision(), next.legalActions().getFirst());
 }
 ```
@@ -78,7 +86,7 @@ To add a family, implement `score(HandAnalysis hand)`. The evaluator checks hand
 
 ## Shared round engine
 
-Both `SichuanRound` and `GuiyangRound` extend [SuitedRound](src/main/java/top/focess/mahjong/round/SuitedRound.java). This engine supports play with numbered tiles, pungs and kongs. It deals the hands, checks the actor and revision, and logs each accepted action once. It also controls what a seat can see. During a reaction the engine keeps the preceding draw available for scoring and hides it from responders.
+Both `SichuanRound` and `GuiyangRound` extend [SuitedRound](src/main/java/top/focess/mahjong/round/SuitedRound.java). This engine supports play with numbered tiles, chows, pungs and kongs. It deals the hands, checks the actor and revision, and logs each accepted action once. It also controls what a seat can see. During a reaction the engine keeps the preceding draw available for scoring and hides it from responders.
 
 On a discard, `ClaimWindow` polls eligible players clockwise. A win takes priority over a kong or pung. An added kong stays pending until all eligible players have declined to rob it. A completed kong moves the tiles, triggers the family's payment calculation and draws one replacement. A pung gives the claimant a discard without a draw.
 
@@ -93,6 +101,30 @@ On a discard, `ClaimWindow` polls eligible players clockwise. A win takes priori
 
 [RoundReplay](src/main/java/top/focess/mahjong/round/RoundReplay.java) stores a seat and action for every revision in both families. Restoring a snapshot verifies each seat against the round before accepting the action. The [fixed-wall comparison](src/test/java/top/focess/mahjong/round/SuitedRoundTest.java) plays the same kong in both families and checks the different payments and end conditions.
 
+### Shared actions
+
+Each profile returns a set of [ActionType](src/main/java/top/focess/mahjong/action/ActionType.java) values from `SuitedRules.actions()`. To try a different combination with the same seats, wall and scoring, use `withActions` on the deal.
+
+```java
+final GuiyangSetup deal = GuiyangRules.GUIYANG_ZHUOJI.setup(42L, 4, 0);
+final Set<ActionType> actions = EnumSet.copyOf(deal.actions());
+actions.add(ActionType.CHOW);
+actions.add(ActionType.DECLARE_MISSING_SUIT);
+final GuiyangRound round = deal.withActions(actions).start();
+```
+
+The setup snapshots these choices for replay. Use the concrete `Action` from the decision and inspect `action.type()` to identify its rule setting.
+
+| Phase | Actions | Behavior |
+| --- | --- | --- |
+| Opening | `EXCHANGE_TILES`, `DECLARE_MISSING_SUIT` | Enable either, both or neither. Exchange precedes declaration. Each phase reveals its result after all seats submit. The dealer then acts. |
+| Turn | `DISCARD`, `WIN` | Every round requires discard. Win covers self-draw, discard wins and robbing an upgrade. |
+| Discard response | `CHOW`, `PUNG`, `DISCARD_KONG` | Only the next active seat can chow. `Call.CHOW_LOW`, `CHOW_MIDDLE` and `CHOW_HIGH` describe the offered tile's position. Win beats kong, then pung, then chow. |
+| Response | `PASS` | Offered only alongside another legal reply. Omitting it requires a reply. Mandatory wins still take priority. |
+| Turn declaration | `CONCEALED_KONG`, `ADDED_KONG`, `DELAYED_KONG` | Upgrades require `PUNG` and a draw. The matching draw gives 补杠 and a held fourth tile gives 后杠. Both share the robbing window and settle as `MeldType.ADDED_KONG`. |
+
+The built-in Sichuan and Guiyang profiles allow both upgrade timings and omit chow. A chow stores its lowest face in `Meld.tile()`. Read `Meld.tiles()` for the individual tiles of any declared set.
+
 ## Adding rules
 
 For a variation with the Sichuan opening and blood battle sequence, add a profile in `sichuan.rule.SichuanRules` and override the policies that differ. For example, `SICHUAN2` changes only the self-draw calculation. The simulator registers all Sichuan profiles.
@@ -100,11 +132,11 @@ For a variation with the Sichuan opening and blood battle sequence, add a profil
 For another family that uses the same numbered-tile turn sequence, use `GuiyangRound` as a small example.
 
 1. Implement `SuitedRules<R>` and `SuitedSetup<R>`. Supply the seeded deal and call `SuitedSetup.validatedWall` when building a setup. The defaults provide four seats and the numbered wall.
-2. Extend `SuitedRound<A, F, S>` with the action type, immutable public details and intrinsic hand score. Delegate ordinary turns and reactions to `playActions()`. For a private opening, compose [OpeningExchange](src/main/java/top/focess/mahjong/round/opening/OpeningExchange.java) or [MissingSuitDeclarations](src/main/java/top/focess/mahjong/round/opening/MissingSuitDeclarations.java) as needed. Each collects choices in seat order and reveals its result only after the last choice.
+2. Extend `SuitedRound<F, S>` with immutable public details and the intrinsic hand score. Choose the [shared actions](#shared-actions) in your rules. Include the selected set in the setup and return the setup and history from `replay()`.
 3. Return the [family evaluator](#shared-hand-evaluation) for each seat. In `scoreWin`, record the family's win and return the points per payer. Supply a `RoundSettlement` with the family's `KongRates`. Use `afterWin` for group payments and `onWallExhausted` for readiness checks. Override `allowMultipleWinners` and `remainingSeatsToFinish` independently to control simultaneous replies and continued play.
 4. Return public information from `details()`. The engine builds seat, table and player views. Keep the setup and history private. Register the family’s policy and encoder in the simulator.
 
-For a different action sequence such as a game with chow, implement `MahjongRound<A, D>` directly. The tile inventories, score ledger and simulator remain reusable. The current suited hand evaluator covers sets of numbered tiles and seven pairs.
+For games with a different turn sequence, implement `MahjongRound<A, D>` directly. The tile inventories, score ledger and simulator remain reusable. The current suited hand evaluator covers sets of numbered tiles and seven pairs.
 
 ### Tile inventories and flower replacement
 
@@ -124,7 +156,7 @@ For a profile that replaces flowers from the back, pass a deque in draw order to
 
 - Import all actions from `top.focess.mahjong.action`, including `ExchangeTiles` and `DeclareMissingSuit`. Import `Meld` and `MeldType` from `hand`.
 - Replace the Sichuan `RoundSetup` with `SichuanSetup`. Use `round.RoundReplay` and `round.RoundAction` for both families. Guiyang replay entries now include the acting seat.
-- Use `round.view.PlayerView`, `TableView`, `SeatView` and `RoundPhase`. Read public tile discards with `discards()` and revisioned events with `discardHistory()`. The Sichuan `details().missingSuits()` list is empty until all seats declare.
+- Use `round.view.PlayerView`, `TableView`, `SeatView` and `RoundPhase`. Read public tile discards with `discards()` and revisioned events with `discardHistory()`. The shared `TableView.missingSuits()` list is empty until all seats declare.
 - `scoring.PointTransfer` carries a `PaymentReason`. Ordinary payments use `StandardPayment`. Additional payments use `SichuanPayment` or `GuiyangPayment`.
 
 ## Sichuan profiles
@@ -137,10 +169,10 @@ Winning patterns include four sets and a pair (including 碰碰胡 and 金钩钓
 | --- | --- | --- | --- |
 | `SICHUAN` | 2–4 | Capped hand value + 1 | Legacy kong and wall-end settlement |
 | `SICHUAN2` | 2–4 | Doubled hand value, capped at 16 | Legacy kong and wall-end settlement |
-| `CHENGDU_BLOOD_BATTLE` | 4 | Capped hand value + 1 | Mandatory late wins, fresh-tile added kongs, 呼叫转移, 查花猪, 查大叫, 退杠 |
+| `CHENGDU_BLOOD_BATTLE` | 4 | Capped hand value + 1 | Mandatory late wins, 呼叫转移, 查花猪, 查大叫, 退杠 |
 
-The two legacy profiles settle wins and kongs as they occur. They compare passed wins by their payable value until the seat draws again. The Chengdu house profile compares passes by uncapped hand value. It requires an available legal win from the last four draws onward and requires the current draw to match the pung for an added kong.
+The two legacy profiles settle wins and kongs as they occur. They compare passed wins by their payable value until the seat draws again. Chengdu compares passes by uncapped hand value and requires an available win from the last four draws onward.
 
 In the Chengdu profile, a discard win after one or more consecutive kongs transfers that turn's kong income from the discarder to the winners. Multiple winners split it, rounding each share up. Already-transferred income is excluded from later refunds. If the wall runs out with two or more active seats, three-suit hands pay each other active non-flower-pig seat 16 points. Active seats that are neither ready nor three-suit pay each ready seat its maximum theoretical discard score. Active non-ready and three-suit seats return any retained kong payments to their original payers. A round that ends with one active seat skips this wall check.
 
-The Chengdu profile is an explicit house ruleset. The [Sichuan competition standard](https://www.ttbz.org.cn/Home/PdfFileStreamGet/c3QsMTEyODcw) informs kong-income transfer, passing restrictions, and wall checks. The [Sichuan venue competition rules](https://www.ssva.org.cn/upload/file/2023-10-08/6383235670424258795805165.pdf) inform the fresh-tile added kong and mandatory late-win rules.
+The Chengdu profile is an explicit house ruleset. The [Sichuan competition standard](https://www.ttbz.org.cn/Home/PdfFileStreamGet/c3QsMTEyODcw) informs kong-income transfer, passing restrictions, and wall checks. The [Sichuan venue competition rules](https://www.ssva.org.cn/upload/file/2023-10-08/6383235670424258795805165.pdf) inform the mandatory late-win rule.

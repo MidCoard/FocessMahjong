@@ -60,9 +60,10 @@ public final class HandAnalysis {
             counts[candidate.ordinal()]++;
 
         // Only concealed tiles need decomposition. Declared sets still count toward the physical limit.
-        final @Nullable HandShape shape = HandAnalysis.winningShape(counts, melds.size());
+        final @Nullable HandShape shape = HandAnalysis.winningShape(counts, melds);
         for (final Meld meld : melds)
-            counts[meld.tile().ordinal()] += meld.type().size();
+            for (final Tile tile : meld.tiles())
+                counts[tile.ordinal()]++;
 
         final Set<Suit> suits = EnumSet.noneOf(Suit.class);
         int roots = 0;
@@ -84,9 +85,9 @@ public final class HandAnalysis {
     /**
      * Recognizes seven pairs and all triplets before trying sequences.
      */
-    private static @Nullable HandShape winningShape(final int[] counts, final int meldCount) {
-        boolean sevenPairs = meldCount == 0;
-        boolean allTriplets = true;
+    private static @Nullable HandShape winningShape(final int[] counts, final List<Meld> melds) {
+        boolean sevenPairs = melds.isEmpty();
+        boolean allTriplets = melds.stream().noneMatch(meld -> meld.type() == MeldType.CHOW);
         int pairs = 0;
         for (final int count : counts) {
             if (count % 2 != 0)

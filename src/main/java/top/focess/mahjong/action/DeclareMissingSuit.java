@@ -12,4 +12,9 @@ public record DeclareMissingSuit(Suit suit) implements Action {
     public DeclareMissingSuit {
         Objects.requireNonNull(suit, "suit");
     }
+
+    @Override
+    public ActionType type() {
+        return ActionType.DECLARE_MISSING_SUIT;
+    }
 }

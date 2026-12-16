@@ -55,7 +55,7 @@ class SichuanRoundTest {
             assertEquals(seat, decision.seat());
             assertEquals(seat == 2 ? 14 : 13, decision.hand().size());
             assertEquals(55, decision.table().wallSize());
-            assertTrue(decision.table().details().exchangeOffset().isEmpty());
+            assertTrue(decision.table().exchangeOffset().isEmpty());
             assertTrue(decision.table().seats().stream().allMatch(view -> view.discards().isEmpty()));
             final ExchangeTiles selection = (ExchangeTiles) decision.legalActions().getLast();
             originalHands.add(decision.hand());
@@ -63,7 +63,7 @@ class SichuanRoundTest {
             round.step(selection);
         }
 
-        final int offset = round.decision().orElseThrow().table().details().exchangeOffset().orElseThrow();
+        final int offset = round.decision().orElseThrow().table().exchangeOffset().orElseThrow();
         final List<Suit> suits = new ArrayList<>();
         for (int seat = 0; seat < 4; seat++) {
             final PlayerView<Action, SichuanDetails> decision = round.decision().orElseThrow();
@@ -73,7 +73,7 @@ class SichuanRoundTest {
             expectedHand.addAll(selections.get(Math.floorMod(seat - offset, 4)).tiles());
             expectedHand.sort(Comparator.naturalOrder());
             assertEquals(expectedHand, decision.hand());
-            assertTrue(decision.table().details().missingSuits().isEmpty());
+            assertTrue(decision.table().missingSuits().isEmpty());
             final Suit suit = decision.hand().getFirst().suit();
             suits.add(suit);
             round.step(new DeclareMissingSuit(suit));
@@ -82,7 +82,7 @@ class SichuanRoundTest {
         final PlayerView<Action, SichuanDetails> turn = round.decision().orElseThrow();
         assertEquals(2, turn.seat());
         assertTrue(turn.drawnTile().isEmpty());
-        assertEquals(suits, turn.table().details().missingSuits());
+        assertEquals(suits, turn.table().missingSuits());
         assertTrue(turn.legalActions().stream().filter(Discard.class::isInstance).map(Discard.class::cast)
                 .allMatch(discard -> discard.tile().suit() == suits.get(2)));
         final Tile forbidden = turn.hand().stream().filter(tile -> tile.suit() != suits.get(2))
@@ -122,7 +122,7 @@ class SichuanRoundTest {
         assertThrows(IllegalStateException.class, () -> round.step(1, opening.revision(), nextExchange));
         assertEquals(next, round.viewFor(1));
         round.step(1, next.table().revision(), nextExchange);
-        assertTrue(opening.details().exchangeOffset().isEmpty());
+        assertTrue(opening.exchangeOffset().isEmpty());
     }
 
     @Test
@@ -139,7 +139,7 @@ class SichuanRoundTest {
         final int winner = before.seat();
         final SeatView winnerView = before.table().seats().get(winner);
         assertEquals(2, winnerView.score());
-        assertEquals(2, new SichuanHandEvaluator(before.table().details().missingSuits().get(winner))
+        assertEquals(2, new SichuanHandEvaluator(before.table().missingSuits().get(winner))
                 .evaluate(before.hand(), winnerView.melds()).orElseThrow().points());
 
         base.step(Call.WIN);
@@ -169,7 +169,7 @@ class SichuanRoundTest {
         final TileOffer offer = claim.table().offer().orElseThrow();
         final SeatView claimant = claim.table().seats().get(claim.seat());
         final SeatView source = claim.table().seats().get(offer.source());
-        final int handPoints = new SichuanHandEvaluator(claim.table().details().missingSuits().get(claim.seat()))
+        final int handPoints = new SichuanHandEvaluator(claim.table().missingSuits().get(claim.seat()))
                 .evaluateClaim(claim.hand(), claimant.melds(), offer.tile()).orElseThrow().points();
         assertEquals(List.of(Call.WIN, Call.PASS), claim.legalActions());
         final TableView<SichuanDetails> publicClaim = round.view();
@@ -352,7 +352,8 @@ class SichuanRoundTest {
                 assertThrows(IllegalStateException.class, () -> round.step(Call.PASS));
             }
         }
-        assertEquals(EnumSet.allOf(MeldType.class), observedMelds);
+        assertEquals(Set.of(MeldType.PUNG, MeldType.CONCEALED_KONG, MeldType.DISCARD_KONG, MeldType.ADDED_KONG),
+                observedMelds);
         assertEquals(EnumSet.allOf(RoundEnd.class), observedEndings);
     }
 

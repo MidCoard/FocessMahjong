@@ -1,16 +1,11 @@
 package top.focess.mahjong.sichuan;
 
 import top.focess.mahjong.action.Action;
-import top.focess.mahjong.action.DeclareMissingSuit;
-import top.focess.mahjong.action.ExchangeTiles;
 import top.focess.mahjong.round.RoundReplay;
 import top.focess.mahjong.round.SuitedRound;
 import top.focess.mahjong.round.event.OfferKind;
 import top.focess.mahjong.round.event.ResolvedClaim;
 import top.focess.mahjong.round.event.TileOffer;
-import top.focess.mahjong.round.opening.MissingSuitDeclarations;
-import top.focess.mahjong.round.opening.OpeningExchange;
-import top.focess.mahjong.round.view.RoundPhase;
 import top.focess.mahjong.sichuan.event.RoundWin;
 import top.focess.mahjong.sichuan.hand.HandScore;
 import top.focess.mahjong.sichuan.hand.SichuanHandEvaluator;
@@ -33,25 +28,22 @@ import java.util.Set;
  * A headless Sichuan round for two to four seats. Each round has one owner.
  * Independent rounds can advance concurrently.
  */
-public final class SichuanRound extends SuitedRound<Action, SichuanDetails, HandScore> {
+public final class SichuanRound extends SuitedRound<SichuanDetails, HandScore> {
 
     private final SichuanSetup setup;
     private final SichuanSettlement settlement;
-    private final OpeningExchange exchange;
-    private final MissingSuitDeclarations declarations;
     private final List<RoundWin> wins = new ArrayList<>();
     private final int[] passedWinValues;
     private List<WallCheck> wallChecks = List.of();
 
     public SichuanRound(final SichuanSetup setup) {
-        super(setup, 0);
+        super(setup);
         this.setup = setup;
         this.settlement = new SichuanSettlement(setup);
-        this.exchange = new OpeningExchange(this.hands(), setup.exchangeOffset());
-        this.declarations = new MissingSuitDeclarations(setup.playerCount());
         this.passedWinValues = new int[setup.playerCount()];
     }
 
+    @Override
     public RoundReplay<Action, SichuanRound, SichuanSetup> replay() {
         return new RoundReplay<>(this.setup, this.history());
     }
@@ -65,60 +57,12 @@ public final class SichuanRound extends SuitedRound<Action, SichuanDetails, Hand
     protected SichuanDetails details() {
         final Optional<RoundEnd> end = this.result().map(result -> this.settlement.activeCount() == 1
                 ? RoundEnd.ONE_ACTIVE_SEAT : RoundEnd.WALL_EXHAUSTED);
-        return new SichuanDetails(this.setup.rules(), this.exchange.visibleOffset(), this.declarations.visible(),
-                this.wins, end, this.wallChecks);
-    }
-
-    @Override
-    protected RoundPhase phase() {
-        if (!this.exchange.complete())
-            return RoundPhase.EXCHANGING;
-        if (!this.declarations.complete())
-            return RoundPhase.DECLARING;
-        return super.phase();
-    }
-
-    @Override
-    protected List<Action> legalActions() {
-        return switch (this.phase()) {
-            case EXCHANGING -> this.exchange.choices();
-            case DECLARING -> this.declarations.choices();
-            case TURN, REACTING -> List.copyOf(this.playActions());
-            case FINISHED -> List.of();
-        };
-    }
-
-    @Override
-    protected int applyOpening(final int seat, final Action action) {
-        if (action instanceof ExchangeTiles selection) {
-            this.exchange.submit(seat, selection);
-            return this.exchange.complete() ? 0 : seat + 1;
-        }
-        if (action instanceof DeclareMissingSuit declaration) {
-            this.declarations.submit(seat, declaration);
-            return this.declarations.complete() ? this.setup.dealer() : seat + 1;
-        }
-        throw new IllegalArgumentException("Unknown Sichuan opening action");
+        return new SichuanDetails(this.setup.rules(), this.wins, end, this.wallChecks);
     }
 
     @Override
     protected SichuanHandEvaluator evaluator(final int seat) {
-        return new SichuanHandEvaluator(this.declarations.visible().get(seat));
-    }
-
-    @Override
-    protected Set<Tile> discardable(final int seat) {
-        return this.evaluator(seat).discardableTiles(this.hands().get(seat).concealed());
-    }
-
-    @Override
-    protected boolean canUseTile(final int seat, final Tile tile) {
-        return tile.suit() != this.evaluator(seat).missingSuit();
-    }
-
-    @Override
-    protected boolean canUpgradePung(final Tile tile) {
-        return this.setup.rules().canUpgradePung(tile, this.drawnTile());
+        return new SichuanHandEvaluator(this.missingSuit(seat));
     }
 
     @Override

@@ -4,7 +4,6 @@ import top.focess.mahjong.guiyang.scoring.GuiyangPattern;
 import top.focess.mahjong.hand.HandAnalysis;
 import top.focess.mahjong.hand.HandEvaluator;
 import top.focess.mahjong.hand.Meld;
-import top.focess.mahjong.hand.MeldType;
 import top.focess.mahjong.tile.Tile;
 
 import java.util.List;
@@ -20,7 +19,7 @@ public final class GuiyangHandEvaluator extends HandEvaluator<GuiyangPattern> {
 
     /** Each completed kong contributes one bean to claim eligibility and payment. */
     public static int beans(final List<Meld> melds) {
-        return (int) melds.stream().filter(meld -> meld.type() != MeldType.PUNG).count();
+        return (int) melds.stream().filter(meld -> meld.type().size() == 4).count();
     }
 
     @Override

@@ -16,6 +16,7 @@ import top.focess.mahjong.tile.Tile;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.IntPredicate;
 
 /** Applies bean, win and chicken payments for a four-seat table. */
 final class GuiyangSettlement extends RoundSettlement {
@@ -25,7 +26,8 @@ final class GuiyangSettlement extends RoundSettlement {
     }
 
     ChickenResult settleChickens(final long revision, final GuiyangWin win, final List<PlayerHand> hands,
-                                 final List<ResolvedClaim> claims, final Optional<Tile> indicator) {
+                                 final List<ResolvedClaim> claims, final Optional<Tile> indicator,
+                                 final IntPredicate hasMissingSuit) {
         final List<Integer> ready = new ArrayList<>();
         final List<Integer> values = new ArrayList<>();
         final Optional<Tile> chicken = indicator.map(ChickenResult::successor);
@@ -35,7 +37,7 @@ final class GuiyangSettlement extends RoundSettlement {
             final PlayerHand hand = hands.get(seat);
             final boolean winner = seat == win.seat();
             final boolean eligible = winner
-                    || GuiyangHandEvaluator.INSTANCE.isReady(hand.concealed(), hand.melds());
+                    || !hasMissingSuit.test(seat) && GuiyangHandEvaluator.INSTANCE.isReady(hand.concealed(), hand.melds());
             if (eligible)
                 ready.add(seat);
             int points = 0;
@@ -44,7 +46,8 @@ final class GuiyangSettlement extends RoundSettlement {
                 for (final Tile tile : hand.concealed())
                     points += GuiyangSettlement.value(tile, target);
                 for (final Meld meld : hand.melds())
-                    points += meld.type().size() * GuiyangSettlement.value(meld.tile(), target);
+                    for (final Tile tile : meld.tiles())
+                        points += GuiyangSettlement.value(tile, target);
                 if (winner && win.claim().isPresent())
                     points += GuiyangSettlement.value(win.claim().orElseThrow().offer().tile(), target);
                 if (firstBamboo == seat)

@@ -1,14 +1,12 @@
 package top.focess.mahjong.sichuan.rule;
 
+import top.focess.mahjong.action.ActionType;
 import top.focess.mahjong.round.SuitedRules;
 import top.focess.mahjong.sichuan.SichuanRound;
 import top.focess.mahjong.sichuan.SichuanSetup;
 import top.focess.mahjong.sichuan.hand.HandScore;
 import top.focess.mahjong.sichuan.scoring.WinBonus;
 import top.focess.mahjong.sichuan.scoring.WinScore;
-import top.focess.mahjong.tile.Tile;
-
-import org.jspecify.annotations.Nullable;
 
 import java.util.Set;
 
@@ -16,40 +14,29 @@ import java.util.Set;
  * Sichuan profiles share the same round sequence. Each overrides the policies it changes.
  */
 public enum SichuanRules implements SuitedRules<SichuanRound> {
-    SICHUAN,
-    SICHUAN2 {
+    SICHUAN(false),
+    SICHUAN2(false) {
         @Override
         int selfDrawPoints(final int handValue) {
             return this.cap(handValue * 2);
         }
     },
-    CHENGDU_BLOOD_BATTLE {
-        @Override
-        public void validateTable(final int playerCount) {
-            if (playerCount != 4)
-                throw new IllegalArgumentException("Chengdu Blood Battle requires four seats");
-        }
+    CHENGDU_BLOOD_BATTLE(true);
 
-        @Override
-        public boolean mustWin(final int wallSize) {
-            return wallSize < 4;
-        }
+    private static final Set<ActionType> ACTIONS = Set.of(ActionType.EXCHANGE_TILES, ActionType.DECLARE_MISSING_SUIT,
+            ActionType.DISCARD, ActionType.WIN, ActionType.PASS, ActionType.PUNG, ActionType.DISCARD_KONG,
+            ActionType.CONCEALED_KONG, ActionType.ADDED_KONG, ActionType.DELAYED_KONG);
 
-        @Override
-        public int passedWinValue(final WinScore score) {
-            return score.uncappedHandValue();
-        }
+    private final boolean chengdu;
 
-        @Override
-        public boolean canUpgradePung(final Tile tile, final @Nullable Tile drawnTile) {
-            return tile == drawnTile;
-        }
+    SichuanRules(final boolean chengdu) {
+        this.chengdu = chengdu;
+    }
 
-        @Override
-        public boolean hasExtendedSettlements() {
-            return true;
-        }
-    };
+    @Override
+    public Set<ActionType> actions() {
+        return SichuanRules.ACTIONS;
+    }
 
     @Override
     public SichuanSetup setup(final long seed, final int playerCount, final int dealer) {
@@ -59,7 +46,9 @@ public enum SichuanRules implements SuitedRules<SichuanRound> {
     /** Checks the number of seats supported by this profile. */
     @Override
     public void validateTable(final int playerCount) {
-        if (playerCount < 2 || playerCount > 4)
+        if (this.chengdu)
+            SuitedRules.super.validateTable(playerCount);
+        else if (playerCount < 2 || playerCount > 4)
             throw new IllegalArgumentException("A Sichuan round needs two to four seats");
     }
 
@@ -80,21 +69,16 @@ public enum SichuanRules implements SuitedRules<SichuanRound> {
 
     /** Whether an available win is mandatory with this many tiles left. */
     public boolean mustWin(final int wallSize) {
-        return false;
+        return this.chengdu && wallSize < 4;
     }
 
     /** Value a subsequent offer must exceed after passing a win. */
     public int passedWinValue(final WinScore score) {
-        return score.pointsPerPayer();
-    }
-
-    /** Whether a held tile may upgrade a pung given the current draw, if any. */
-    public boolean canUpgradePung(final Tile tile, final @Nullable Tile drawnTile) {
-        return true;
+        return this.chengdu ? score.uncappedHandValue() : score.pointsPerPayer();
     }
 
     /** Whether to transfer kong income and check hands at wall exhaustion. */
     public boolean hasExtendedSettlements() {
-        return false;
+        return this.chengdu;
     }
 }

@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * The outcome of a claim on one offered tile. The offer revision distinguishes repeated discards.
- * Several winners can share one claim. Pung and kong claims have one recipient.
+ * Several winners can share one claim. Meld claims have one recipient.
  */
 public record ResolvedClaim(long offerRevision, long settlementRevision, TileOffer offer, Call call,
                             List<Integer> recipients) {
